@@ -6,7 +6,7 @@
    :start-after: badges-start
    :end-before: badges-end
 
-.. _github: https://github.com/jvalegre/aqme
+.. _github: https://github.com/TheAlegreGroup/aqme
 
 .. include:: README.rst
    :start-after: checkboxes-start

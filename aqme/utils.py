@@ -470,7 +470,7 @@ def command_line_args():
             print(
                 f"o  AQME v {aqme_version} is installed correctly! "
                 f"For more information about the available options, see the documentation in "
-                f"https://github.com/jvalegre/aqme"
+                f"https://github.com/TheAlegreGroup/aqme"
             )
             sys.exit()
         

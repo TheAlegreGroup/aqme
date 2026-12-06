@@ -8,11 +8,11 @@
 
 .. badges-start
 
-.. |CircleCI| image:: https://img.shields.io/circleci/build/github/jvalegre/aqme?label=Circle%20CI&logo=circleci
-   :target: https://app.circleci.com/pipelines/github/jvalegre/aqme
+.. |CircleCI| image:: https://img.shields.io/circleci/build/github/TheAlegreGroup/aqme?label=Circle%20CI&logo=circleci
+   :target: https://app.circleci.com/pipelines/github/TheAlegreGroup/aqme
 
-.. |Codecov| image:: https://img.shields.io/codecov/c/github/jvalegre/aqme?label=Codecov&logo=codecov
-   :target: https://codecov.io/gh/jvalegre/aqme
+.. |Codecov| image:: https://img.shields.io/codecov/c/github/TheAlegreGroup/aqme?label=Codecov&logo=codecov
+   :target: https://codecov.io/gh/TheAlegreGroup/aqme
 
 .. |Downloads| image:: https://img.shields.io/pepy/dt/aqme?label=Downloads&logo=pypi
    :target: https://www.pepy.tech/projects/aqme
@@ -201,7 +201,7 @@ This is the recommended option, since Jupyter Notebooks can be easily shared and
 **8.** Run the code blocks inside the Jupyter Notebook, selecting the "aqme" environment when prompted.
 
 .. note:: 
-   There are many pre-defined Jupyter Notebooks available from GitHub in the `Example_workflows folder <https://github.com/jvalegre/aqme/tree/master/Example_workflows>`__.
+   There are many pre-defined Jupyter Notebooks available from GitHub in the `Example_workflows folder <https://github.com/TheAlegreGroup/aqme/tree/master/Example_workflows>`__.
 
 
 Using AQME through the command line
@@ -350,7 +350,7 @@ Using AQME in Jupyter Notebooks
 
 There are multiple ready-to-use workflows presented as jupyter notebooks in the 
 in the aqme repository in 
-`Example_Workflows  <https://github.com/jvalegre/aqme/Example_workflows>`__ 
+`Example_Workflows  <https://github.com/TheAlegreGroup/aqme/tree/master/Example_workflows>`__ 
 folder. Some examples are: 
 
   * CSEARCH_CMIN_conformer_generation folder --> CSEARCH/CMIN conformational 

@@ -4,8 +4,8 @@
 
 
 
-[![CircleCI](https://img.shields.io/circleci/build/github/jvalegre/aqme?label=Circle%20CI&logo=circleci)](https://app.circleci.com/pipelines/github/jvalegre/aqme)
-[![Codecov](https://img.shields.io/codecov/c/github/jvalegre/aqme?label=Codecov&logo=codecov)](https://codecov.io/gh/jvalegre/aqme)
+[![CircleCI](https://img.shields.io/circleci/build/github/TheAlegreGroup/aqme?label=Circle%20CI&logo=circleci)](https://app.circleci.com/pipelines/github/TheAlegreGroup/aqme)
+[![Codecov](https://img.shields.io/codecov/c/github/TheAlegreGroup/aqme?label=Codecov&logo=codecov)](https://codecov.io/gh/TheAlegreGroup/aqme)
 [![Downloads](https://img.shields.io/pepy/dt/aqme?label=Downloads&logo=pypi)](https://www.pepy.tech/projects/aqme)
 [![Read the Docs](https://img.shields.io/readthedocs/aqme?label=Read%20the%20Docs&logo=readthedocs)](https://aqme.readthedocs.io/)
 [![PyPI](https://img.shields.io/pypi/v/aqme)](https://pypi.org/project/aqme/)
