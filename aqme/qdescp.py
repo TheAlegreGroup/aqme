@@ -579,6 +579,7 @@ class qdescp:
         self._conformer_results = {
             name: [] for name in self._conformer_owner_by_source.values()
         }
+        self._boltz_code_names = {}
         bar = IncrementalBar("\no  Number of finished jobs from QDESCP", max=len(qdescp_files))
 
         # multiprocessing to accelerate and make QDESCP reproducible (since xTB uses 1 processor to be reproducible)
@@ -1037,6 +1038,9 @@ class qdescp:
                     )
                     continue
                 optimized_files.append(str(optimized_file))
+                if not hasattr(self, '_source_code_names'):
+                    self._source_code_names = {}
+                self._source_code_names[str(optimized_file.resolve())] = self._get_molecule_name(source_file)
             else:
                 self.args.log.write(
                     f"\nx  WARNING! CMIN did not generate {optimized_file.name}; "
@@ -1174,11 +1178,15 @@ class qdescp:
                     break
 
         qdescp_files = []
+        if not hasattr(self, '_source_code_names'):
+            self._source_code_names = {}
         for row in input_rows:
             code_name = row['code_name']
             existing = generated_by_code.get(code_name, [])
             if existing:
                 qdescp_files.extend(existing)
+                for file in existing:
+                    self._source_code_names[str(Path(file).resolve())] = code_name
                 continue
             source_files = generation_key_to_files.get(row['generation_key'], [])
             for source_file in source_files:
@@ -1190,6 +1198,7 @@ class qdescp:
                 )
                 self._write_qdescp_alias_sdf(source_file, alias_file, row['metadata'])
                 qdescp_files.append(str(alias_file))
+                self._source_code_names[str(alias_file.resolve())] = code_name
         return qdescp_files
     
 
@@ -1248,6 +1257,9 @@ class qdescp:
         Returns:
             str: Molecule name/identifier
         """
+        source_key = str(Path(file).resolve())
+        if source_key in getattr(self, '_source_code_names', {}):
+            return self._source_code_names[source_key]
         if self.args.csv_name and os.path.exists(self.args.csv_name):
             df_qdescp = pd.read_csv(self.args.csv_name)
             file_base = os.path.basename(file)
@@ -1257,7 +1269,7 @@ class qdescp:
                 if Path(file).stem == code_name or file_base.startswith(f"{code_name}_"):
                     return code_name
                     
-        return os.path.basename(file).replace('.sdf', '')
+        return Path(file).stem
         
     def _find_conformer_jsons(self, destination, name):
         """Find this run's successful conformer JSON files for a molecule.
@@ -1324,7 +1336,11 @@ class qdescp:
         _ = convert_ndarrays(full_json_data)
 
         # Save the averaged properties to a file
-        _ = dict_to_json(self,os.path.join(boltz_dir, f"{name}_boltz.json"), full_json_data)
+        boltz_file = Path(boltz_dir) / f"{name}_boltz.json"
+        _ = dict_to_json(self, str(boltz_file), full_json_data)
+        if not hasattr(self, '_boltz_code_names'):
+            self._boltz_code_names = {}
+        self._boltz_code_names[str(boltz_file.resolve())] = name
 
 
     def qdescp_set_up(self):
@@ -1426,7 +1442,7 @@ class qdescp:
             return pd.read_csv(self.args.csv_name)["code_name"].astype(str).tolist()
             
         # Generate code names from file names
-        code_names = [os.path.basename(file).replace('.sdf','') for file in self.args.files]
+        code_names = [Path(file).stem for file in self.args.files]
         normalized_names = self._normalize_code_names(code_names)
         
         # Create temporary CSV
@@ -1440,7 +1456,7 @@ class qdescp:
         return code_names
         
     def _normalize_code_names(self, code_names):
-        """Normalize code names by removing rdkit suffixes.
+        """Preserve opaque identifiers, including numeric and backend-like suffixes.
         
         Args:
             code_names (list): Original code names
@@ -1448,10 +1464,7 @@ class qdescp:
         Returns:
             list: Normalized code names
         """
-        df_name = pd.DataFrame({'code_name': code_names})
-        return list(df_name['code_name'].astype(str)
-                   .str.replace(r"(_\d+)?_rdkit$", "", regex=True)
-                   .str.replace(r"_rdkit$", "", regex=True))
+        return [str(name) for name in code_names]
                    
     def _process_boltz_json_files(self, destination, code_names):
         """Process Boltzmann-weighted JSON files into DataFrame.
@@ -1463,13 +1476,17 @@ class qdescp:
         Returns:
             DataFrame: Combined data from all JSON files
         """
-        json_pattern = str(destination) + "/boltz/*_boltz.json"
-        boltz_json_files = glob.glob(json_pattern)
+        if hasattr(self, '_boltz_code_names'):
+            boltz_json_files = sorted(self._boltz_code_names)
+        else:
+            boltz_json_files = sorted(Path(destination).joinpath('boltz').glob('*_boltz.json'))
         
         dfs = []
         for file in boltz_json_files:
-            data = pd.read_json(file, lines=True)
             name_indiv = self._map_json_to_code_name(file, code_names)
+            if name_indiv is None:
+                continue
+            data = pd.read_json(file, lines=True)
             data.insert(loc=0, column='code_name', value=name_indiv)
             dfs.append(data)
             
@@ -1485,14 +1502,11 @@ class qdescp:
         Returns:
             str: Mapped code name
         """
-        json_basename = os.path.basename(json_file).replace("_boltz.json", "")
-        if json_basename.endswith("_rdkit"):
-            json_basename = json_basename[:-6]
-            
-        for code_name in sorted(code_names, key=len, reverse=True):
-            if json_basename == code_name or json_basename.startswith(f"{code_name}_"):
-                return code_name
-        return json_basename
+        json_path = str(Path(json_file).resolve())
+        code_name = getattr(self, '_boltz_code_names', {}).get(
+            json_path, Path(json_file).name.removesuffix('_boltz.json')
+        )
+        return code_name if code_name in code_names else None
         
     def _generate_output_files(self, destination, df_full, name_db, temp_csv):
         """Generate final CSV output files.
@@ -1548,20 +1562,16 @@ class qdescp:
             c for c in input_df.columns if c not in ('code_name', 'SMILES')
         ]
 
-        df_full["normalized_code_name"] = (
-            df_full["code_name"].astype(str)
-            .str.replace(r"(_\d+)?_rdkit$", "", regex=True)
-            .str.replace(r"_rdkit$", "", regex=True)
-        )
-        
+        df_full = df_full.copy()
+        df_full["code_name"] = df_full["code_name"].astype(str)
         input_df["code_name"] = input_df["code_name"].astype(str)
         
         return input_df.merge(
-            df_full.drop(columns=["code_name"]),
-            left_on="code_name",
-            right_on="normalized_code_name",
-            how="left"
-        ).drop(columns=["normalized_code_name"])
+            df_full,
+            on="code_name",
+            how="left",
+            validate="many_to_one",
+        )
         
     def _save_descriptor_files(self, destination, combined_df, name_db):
         """Save descriptor data to various output files.
