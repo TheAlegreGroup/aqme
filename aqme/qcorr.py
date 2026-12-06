@@ -130,7 +130,7 @@ class qcorr:
         if file_ext not in ['log', 'out', 'json']:
             self.args.log.write(f"\nx  The format used ({file_ext}) is not compatible with QCORR! Formats accepted: log, out, json")
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
 
     def qcorr_processing(self):
         """
@@ -721,7 +721,7 @@ class qcorr:
         if not self._validate_isom_directory():
             os.chdir(self.args.initial_dir)
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
 
         try:
             atoms_com, coords_com = self._load_initial_structure(file)
@@ -834,11 +834,11 @@ class qcorr:
                     if '' in [self.args.bs_gen, self.args.bs_nogen]:
                         self.args.log.write("x  WARNING! You are using gen(ECP) but you are not specifying two basis sets. Please, add them with the bs_gen and bs_nogen options.")
                         self.args.log.finalize()
-                        sys.exit()
+                        sys.exit(1)
                     elif len(self.args.gen_atoms) == 0:
                         self.args.log.write("x  WARNING! You are using gen(ECP) but you are not specifying the atoms included for gen(ECP). Please, add them with the gen_atoms option.")
                         self.args.log.finalize()
-                        sys.exit()
+                        sys.exit(1)
 
     def _determine_output_destination(self):
         """Determine destination folder for fixed QM input files"""

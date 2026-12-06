@@ -60,7 +60,7 @@ def run_command(command, outfile, cwd=None, env=None):
     """Run subprocess command and save output to file.
     
     Executes a command in a subprocess and redirects stdout to a file.
-    Stderr is suppressed. The command runs without showing terminal output.
+    Both output streams are saved. Nonzero exit codes raise CalledProcessError.
     
     Args:
         command (list): Command and arguments to execute
@@ -69,12 +69,13 @@ def run_command(command, outfile, cwd=None, env=None):
         env (dict, optional): Environment variables for subprocess
     """
     with open(outfile, "w") as output:
-        subprocess.run(
+        return subprocess.run(
             command, 
             stdout=output, 
-            stderr=subprocess.DEVNULL, 
+            stderr=subprocess.STDOUT,
             cwd=cwd, 
-            env=env
+            env=env,
+            check=True,
         )
 
 
@@ -486,7 +487,7 @@ def command_line_args():
         opts, _ = getopt.getopt(sys.argv[1:], "h", available_args)
     except getopt.GetoptError as err:
         print(err)
-        sys.exit()
+        sys.exit(1)
     
     # Process each argument
     for arg, value in opts:
@@ -503,7 +504,7 @@ def command_line_args():
                 f"For more information about the available options, see the documentation in "
                 f"https://github.com/TheAlegreGroup/aqme"
             )
-            sys.exit()
+            sys.exit(0)
         
         # Process file arguments specially to handle wildcards
         elif arg_name.lower() == 'files':
@@ -757,7 +758,7 @@ def load_variables(kwargs, aqme_module, create_dat=True):
         if error_setup:
             self.log.finalize()
             os.chdir(self.initial_dir)
-            sys.exit()
+            sys.exit(1)
     
     try:
         validate_input_stems(self.files)
@@ -1194,7 +1195,7 @@ def expand_aromatic_constraints(aromatic_int, map_to_idx, log=None):
                     f"\nx  aromatic_int: unsupported ring size {n_ring}. "
                     "Only 5- and 6-membered rings are supported."
                 )
-            sys.exit()
+            sys.exit(1)
 
         missing = [m for m in ring_maps + [metal_map] if m not in map_to_idx]
         if missing:
@@ -1203,7 +1204,7 @@ def expand_aromatic_constraints(aromatic_int, map_to_idx, log=None):
                     f"\nx  aromatic_int: atom map numbers {missing} not found in the molecule. "
                     f"Available map numbers: {sorted(map_to_idx.keys())}."
                 )
-            sys.exit()
+            sys.exit(1)
 
         ring_idx = [map_to_idx[m] for m in ring_maps]
         metal_idx = map_to_idx[metal_map]
@@ -1332,7 +1333,7 @@ def check_files(self, module):
     
     if no_file_found:
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
 
 
 def check_xtb(self):
@@ -1347,15 +1348,14 @@ def check_xtb(self):
         subprocess.run(
             ["xtb", "-h"], 
             stdout=subprocess.DEVNULL, 
-            stderr=subprocess.DEVNULL
-        )
-    except FileNotFoundError:
+            stderr=subprocess.DEVNULL, check=True)
+    except (OSError, subprocess.CalledProcessError):
         self.args.log.write(
             "x  xTB is not installed (CSEARCH-CREST and CMIN-xTB cannot be used)! "
             "You can install the program with 'conda install -y -c conda-forge xtb'"
         )
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
 
 
 def check_crest(self):
@@ -1370,15 +1370,14 @@ def check_crest(self):
         subprocess.run(
             ["crest", "-h"], 
             stdout=subprocess.DEVNULL, 
-            stderr=subprocess.DEVNULL
-        )
-    except FileNotFoundError:
+            stderr=subprocess.DEVNULL, check=True)
+    except (OSError, subprocess.CalledProcessError):
         self.args.log.write(
             "x  CREST is not installed (CSEARCH-CREST cannot be used)! "
             "You can install the program with 'conda install -y -c conda-forge crest'"
         )
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
 
 
 MULTI_SMILES_HELP = (
@@ -1502,15 +1501,14 @@ def _check_openbabel(self):
         subprocess.run(
             command_run_1, 
             stdout=subprocess.DEVNULL, 
-            stderr=subprocess.DEVNULL
-        )
-    except FileNotFoundError:
+            stderr=subprocess.DEVNULL, check=True)
+    except (OSError, subprocess.CalledProcessError):
         self.args.log.write(
             f"x  Open Babel is not installed! You can install the program with "
             f"'conda install -y -c conda-forge openbabel={obabel_version}'"
         )
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
 
 
 def _check_rdkit(self):
@@ -1527,7 +1525,7 @@ def _check_rdkit(self):
             "'pip install rdkit' or 'conda install -y -c conda-forge rdkit'"
         )
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
 
 
 def _check_xtb_crest(self):
@@ -1542,15 +1540,14 @@ def _check_xtb_crest(self):
         subprocess.run(
             command_run_1, 
             stdout=subprocess.DEVNULL, 
-            stderr=subprocess.DEVNULL
-        )
-    except FileNotFoundError:
+            stderr=subprocess.DEVNULL, check=True)
+    except (OSError, subprocess.CalledProcessError):
         self.args.log.write(
             f"x  xTB is not installed! You can install the program with "
             f"'conda install -y --override-channels -c conda-forge xtb={xtb_version}'"
         )
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
     
     # Check xTB version
     _ = check_version(
@@ -1565,15 +1562,14 @@ def _check_xtb_crest(self):
             subprocess.run(
                 command_run_1, 
                 stdout=subprocess.DEVNULL, 
-                stderr=subprocess.DEVNULL
-            )
-        except FileNotFoundError:
+                stderr=subprocess.DEVNULL, check=True)
+        except (OSError, subprocess.CalledProcessError):
             self.args.log.write(
                 f"x  CREST is not installed! You can install the program with "
                 f"'conda install -y -c conda-forge crest={crest_version}'"
             )
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
         
         # Check CREST version
         _ = check_version(
@@ -1599,7 +1595,7 @@ def _check_ani_dependencies(self):
             "'pip install torch torchvision torchani'"
         )
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
     
     # Check ASE
     try:
@@ -1611,7 +1607,7 @@ def _check_ani_dependencies(self):
             "'pip install ase' or 'conda install -y -c conda-forge ase'"
         )
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
     
     # Check torchani
     try:
@@ -1622,7 +1618,7 @@ def _check_ani_dependencies(self):
             "'pip install torchani'"
         )
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
 
 
 def check_dependencies(self):
@@ -1659,27 +1655,26 @@ def check_version(self, program, version_line, target_version, n_split, install_
         n_split (int): Index of version number in split line
         install_cmd (str): Command to install correct version
     """
-    file_txt = self.args.initial_dir.joinpath(f'{program.lower()}_internal_test.txt')
     version_found = '0.0.0'
     
     # Run version command
-    command_run_1 = [program.lower(), "--version", '>', f'{file_txt}']
-    run_command(command_run_1, f'{file_txt}', cwd=self.args.initial_dir)
-    subprocess.run(command_run_1, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        result = subprocess.run(
+            [program.lower(), "--version"], cwd=self.args.initial_dir,
+            capture_output=True, text=True, check=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as exc:
+        self.args.log.write(f"\nx  Could not run {program} --version: {exc}. Install with: {install_cmd}")
+        self.args.log.finalize()
+        sys.exit(1)
     
     # Parse version from output
-    with open(file_txt, 'r') as datfile:
-        lines = datfile.readlines()
-        for _, line in enumerate(lines):
-            if version_line in line:
-                if program.lower() == 'crest':
-                    version_found = line.split()[n_split].split(',')[0]
-                else:
-                    version_found = line.split()[n_split]
-                break
-    
-    if os.path.exists(file_txt):
-        os.remove(file_txt)
+    for line in (result.stdout + result.stderr).splitlines():
+        if version_line in line and len(line.split()) > n_split:
+            match = re.match(r'\d+\.\d+(?:\.\d+)?', line.split()[n_split])
+            if match:
+                version_found = match.group()
+            break
     
     # Check version compatibility
     lower_version = True
@@ -1691,7 +1686,7 @@ def check_version(self, program, version_line, target_version, n_split, install_
             lower_version = False
         
         # For X.Y.Z versions: allow up to 4 patch versions ahead
-        if (len(target_version.split('.')) == 3 and
+        if (len(target_version.split('.')) == 3 and len(version_found.split('.')) == 3 and
             int(version_found.split('.')[1]) == int(target_version.split('.')[1]) and
             int(version_found.split('.')[2]) >= int(target_version.split('.')[2]) and
             int(version_found.split('.')[2]) < int(target_version.split('.')[2]) + 5):
@@ -1708,7 +1703,7 @@ def check_version(self, program, version_line, target_version, n_split, install_
             f"You can adjust the version with '{install_cmd}'"
         )
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
 
 
 def blocking_wrapper(func, *args, **kwargs):
@@ -1730,6 +1725,8 @@ def blocking_wrapper(func, *args, **kwargs):
     # If result is a list of Popen objects, wait on them
     if isinstance(result, list) and all(hasattr(p, 'wait') for p in result):
         for p in result:
-            p.wait()
+            returncode = p.wait()
+            if returncode != 0:
+                raise subprocess.CalledProcessError(returncode, getattr(p, 'args', 'subprocess'))
     
     return result

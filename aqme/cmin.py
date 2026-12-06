@@ -291,6 +291,7 @@ class cmin:
 
     def __init__(self, **kwargs):
         start_time = time.time()
+        self.success = True
 
         self.args = load_variables(kwargs, "cmin")
         self._validate_target()
@@ -305,7 +306,7 @@ class cmin:
                 "if you are using * (i.e. --files \"*.sdf\")"
             )
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
 
         self.args.files = self._prepare_xyz_inputs(self.args.files)
         file_format = Path(self.args.files[0]).suffix.lower().lstrip(".")
@@ -315,7 +316,7 @@ class cmin:
                 f"(got '.{file_format}'). Convert your files to SDF first."
             )
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
 
         bar = IncrementalBar(
             "\no  Number of finished jobs from CMIN", max=len(self.args.files)
@@ -327,7 +328,8 @@ class cmin:
             self.args.log.write(f"\n\n   ----- {self.name} -----")
 
             self._setup_output_directories()
-            self.compute_cmin(sdf_file)
+            if self.compute_cmin(sdf_file) is False:
+                self.success = False
 
             bar.next()
 
@@ -354,7 +356,7 @@ class cmin:
         except ValueError as exc:
             self.args.log.write(f"\nx  {exc}")
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
 
         try:
             import famex 
@@ -363,7 +365,7 @@ class cmin:
                 "\nx  FAMEX is not installed. Install it with: pip install famex"
             )
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
 
         self._validate_backend_dependencies()
 
@@ -442,7 +444,7 @@ class cmin:
                 "\nx  Invalid target value. Choose 'minima' or 'ts'."
             )
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
 
         self.args.target = target
 
@@ -479,8 +481,7 @@ class cmin:
             subprocess.run(
                 ["obabel", "-ixyz", file, "-osdf", f"-O{sdf_file}"],
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+                stderr=subprocess.DEVNULL, check=True)
             charge = self.args.charge if self.args.charge is not None else read_xyz_charge_mult(file)[0]
             mult = self.args.mult if self.args.mult is not None else read_xyz_charge_mult(file)[1]
             mols = [mol for mol in Chem.SDMolSupplier(str(sdf_file), removeHs=False)]
@@ -599,7 +600,7 @@ class cmin:
                 "\nx  ASE is not installed. Install it with: pip install ase"
             )
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
 
         symbols = [atom.GetSymbol() for atom in mol.GetAtoms()]
         positions = mol.GetConformer().GetPositions()  # Å
@@ -917,7 +918,7 @@ class cmin:
     # ------------------------------------------------------------------
 
     def compute_cmin(self, sdf_file):
-        """Optimise all conformers from *sdf_file* and write results."""
+        """Write optimized conformers and return whether any were saved."""
         charge, mult = self._determine_charge_mult(sdf_file)
         self.args.log.write(
             f"\n   charge={charge}  mult={mult}  program={self.args.program}"
@@ -940,7 +941,9 @@ class cmin:
             self.args.log.write(
                 f"\nx  No valid initial conformers found for {self.name}."
             )
-            return
+            self.sdwriterall.close()
+            self.sdwriter.close()
+            return False
 
         self._log_famex_citation()
         constraints = self._build_famex_constraints(tasks[0][0])
@@ -1019,6 +1022,7 @@ class cmin:
                         pending.cancel()
                     self._abort_backend_dependency_error(exc)
                 except Exception as exc:
+                    self.success = False
                     self.args.log.write(f"\nx  A parallel worker crashed: {exc}")
 
         if not cenergy:
@@ -1027,7 +1031,7 @@ class cmin:
             )
             self.sdwriterall.close()
             self.sdwriter.close()
-            return
+            return False
 
         # Sort by energy
         cids = list(range(len(outmols)))
@@ -1094,6 +1098,7 @@ class cmin:
             f"\no  {final_count} conformer(s) written to "
             f"{self.cmin_folder / (self.name + self.args.output)}"
         )
+        return final_count > 0
 
 
 # ------EXTRA THINGS------

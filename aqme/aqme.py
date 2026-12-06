@@ -30,6 +30,8 @@ from aqme.qprep import qprep
 from aqme.utils import command_line_args
 from aqme.qcorr import qcorr
 from aqme.qdescp import qdescp
+import subprocess
+import sys
 
 
 def main():
@@ -43,26 +45,21 @@ def main():
 
     if not args.csearch and not args.cmin and not args.qprep and not args.qcorr and not args.qdescp:
         print('x  No module was specified in the command line! (i.e. --csearch for conformer generation). If you did specify a module, check that you are using quotation marks when using options (i.e. --files "*.sdf").\n')
+        sys.exit(1)
 
-    # CSEARCH
-    if args.csearch:
-        csearch(**vars(args))
-
-    # CMIN
-    if args.cmin:
-        cmin(**vars(args))
-
-    # QPREP
-    if args.qprep:
-        qprep(**vars(args))
-
-    # QCORR
-    if args.qcorr:
-        qcorr(**vars(args))
-
-    # QDESCP
-    if args.qdescp:
-        qdescp(**vars(args))
+    failed = False
+    for selected, module in [(args.csearch, csearch), (args.cmin, cmin),
+                             (args.qprep, qprep), (args.qcorr, qcorr), (args.qdescp, qdescp)]:
+        if not selected:
+            continue
+        try:
+            result = module(**vars(args))
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            print(f"\nx  AQME execution failed: {exc}")
+            sys.exit(1)
+        failed = failed or not getattr(result, "success", True)
+    if failed:
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()

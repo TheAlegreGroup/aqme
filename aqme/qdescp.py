@@ -422,6 +422,7 @@ class qdescp:
             - geom_opt (bool): Run xTB optimization
         """
         self.start_time = time.time()
+        self.success = True
         
         # Initialize configuration and components
         self.args = load_variables(kwargs, "qdescp")
@@ -496,7 +497,7 @@ class qdescp:
                         "\nx  WARNING! CMIN did not produce any optimized SDF files."
                     )
                     self.args.log.finalize()
-                    sys.exit()
+                    sys.exit(1)
 
             self.qdescp_descriptor_workflow(qdescp_files, destination, boltz_dir, smarts_targets)
 
@@ -552,7 +553,7 @@ class qdescp:
                 self.args.log
             ):
                 self.args.log.finalize()
-                sys.exit()
+                sys.exit(1)
 
         # Delete a SMARTS pattern if it is not compatible with more than 75% of the sdf files
         if len(smarts_targets) > 0:
@@ -579,7 +580,7 @@ class qdescp:
                         "(e.g. use [C:1][N:2] and pass [1,2,...] as constraints). Stopping."
                     )
                     self.args.log.finalize()
-                    sys.exit()
+                    sys.exit(1)
                 for attr, n in [('constraints_atoms', 1), ('constraints_dist', 2),
                                 ('constraints_angle', 3), ('constraints_dihedral', 4)]:
                     for c in getattr(self.args, attr, []):
@@ -593,7 +594,7 @@ class qdescp:
                                     f"{sorted(map_to_idx_check.keys())}. Stopping."
                                 )
                                 self.args.log.finalize()
-                                sys.exit()
+                                sys.exit(1)
 
         # Get descriptors (denovo, interpret, full)
         descp_dict = collect_descp_lists()
@@ -637,6 +638,7 @@ class qdescp:
                     try:
                         future.result()  # Raises any exception from the thread
                     except Exception as e:
+                        self.success = False
                         self.args.log.write(f"QDESCP raised an exception: {e}\n")
 
                 # When this point is reached, ALL tasks have finished (successfully or not)
@@ -714,7 +716,7 @@ class qdescp:
 
         if not valid_input:
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
 
         try:
             validate_input_stems(qdescp_files)
@@ -885,7 +887,7 @@ class qdescp:
                         f"\nx  WARNING! CMIN did not produce any optimized SDF files for {group['column']}."
                     )
                     self.args.log.finalize()
-                    sys.exit()
+                    sys.exit(1)
 
         # 3. calculate the descriptors and write the CSVs of each SMILES column
         # (inside its QDESCP/<name> folder)
@@ -971,7 +973,7 @@ class qdescp:
         if not os.path.exists(qdescp_files[0]):
             self.args.log.write(f"\nx  The csv_name provided ({qdescp_files[0]}) does not exist! Please specify this name correctly")
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
         # the default number of conformers is reduced to 5 unless overwritten by the user
         if self.args.sample == 25:
             sample_qdescp = 5
@@ -1031,7 +1033,7 @@ class qdescp:
         if len(qdescp_files) == 0:
             self.args.log.write(f"\nx  WARNING! The CSEARCH conformational search did not produce any results.")
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
 
         return qdescp_files
 
@@ -1774,10 +1776,11 @@ class qdescp:
         for xyz_file, charge, mult in zip(xyz_files, xyz_charges, xyz_mults):
             name_xtb = '.'.join(os.path.basename(Path(xyz_file)).split(".")[:-1])
           
-            self._process_single_conformer(
+            if self._process_single_conformer(
                 destination, file, xyz_file, charge, mult, name_xtb, 
                 atom_props, smarts_targets
-            )
+            ) is False:
+                self.success = False
             
         bar.next()
         
@@ -1925,6 +1928,7 @@ class qdescp:
             owner = self._conformer_owner_by_source[source_key]
             result_path = str((Path(destination) / f"{name_xtb}.json").resolve())
             self._conformer_results[owner].append(result_path)
+        return bool(xtb_passing)
 
     def _select_descriptor_sdf(self, source_sdf, xtb_files_props):
         """Select the authoritative SDF for atom descriptor assignment.
@@ -2195,7 +2199,7 @@ class qdescp:
         """
         self.args.log.write(f"\nx  {message}")
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
         
     def _validate_inputs(self):
         """Validate input parameters for QDESCP calculation.
@@ -2255,8 +2259,7 @@ class qdescp:
         subprocess.run(
             command_pdb,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+            stderr=subprocess.DEVNULL, check=True)
     
     def process_aqme_csv(self, name_db):
         """Process and update AQME CSV result files.

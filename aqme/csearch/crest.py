@@ -122,11 +122,11 @@ def xyzall_2_xyz(xyzin, name):
     
     Note:
         Requires OpenBabel (obabel) to be installed and accessible in PATH.
-        Silently ignores any errors from OpenBabel execution.
+        Raises CalledProcessError if OpenBabel fails.
     """
     # Convert multi-XYZ to separate files using OpenBabel
     command = ["obabel", xyzin, "-oxyz", f"-O{name}_conf_.xyz", "-m"]
-    subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
 
 
 def xtb_opt_main(
@@ -243,7 +243,7 @@ def xtb_opt_main(
         """Rename XTB output file, trying both xtbopt.xyz and xtblast.xyz."""
         try:
             os.rename(f"{dat_dir}/xtbopt.xyz", output_file)
-        except FileNotFoundError:
+        except (OSError, subprocess.CalledProcessError):
             os.rename(f"{dat_dir}/xtblast.xyz", output_file)
     
     def _cleanup_intermediate_files(keep_patterns=None):
@@ -350,7 +350,7 @@ def xtb_opt_main(
             run_command(command, f"{xtb_out1}_xtb1.out")
             _rename_xtb_output(dat_dir, xyzoutxtb1)
             
-        except FileNotFoundError:
+        except (OSError, subprocess.CalledProcessError):
             # Handle parallelization issues with metal complexes
             self.args.log.write(
                 "\nx  There was an error during the xTB pre-optimization. This error might be "
@@ -363,27 +363,12 @@ def xtb_opt_main(
             try:
                 xtb_out1 = f'{os.path.dirname(Path(xyzin))}/{os.path.basename(Path(xyzin)).split(".xyz")[0]}'
                 
-                # Build shell command for single processor
-                if self.args.xtb_keywords is None:
-                    comm_xtb = (
-                        f"export OMP_STACKSIZE={self.args.stacksize} && "
-                        f"export OMP_NUM_THREADS={self.args.nprocs},1 && "
-                        f"xtb {xyzin} --opt -c {charge} --uhf {int(mult) - 1} -P 1 >> {xtb_out1}_xtb1.out"
-                    )
-                else:
-                    comm_xtb = (
-                        f"export OMP_STACKSIZE={self.args.stacksize} && "
-                        f"export OMP_NUM_THREADS={self.args.nprocs},1 && "
-                        f"xtb {xyzin} --opt -c {charge} --uhf {int(mult) - 1} {self.args.xtb_keywords} "
-                        f"-P 1 >> {xtb_out1}_xtb1.out"
-                    )
-                    if " --ohess " in comm_xtb:
-                        comm_xtb = comm_xtb.replace("--opt", "")
-                
-                subprocess.call(comm_xtb, shell=False)
+                command = _build_xtb_command(xyzin, charge, mult, 1, self.args.xtb_keywords)
+                retry_env = dict(os.environ, OMP_STACKSIZE=str(self.args.stacksize), OMP_NUM_THREADS="1")
+                run_command(command, f"{xtb_out1}_xtb1.out", env=retry_env)
                 _rename_xtb_output(dat_dir, xyzoutxtb1)
                 
-            except FileNotFoundError:
+            except (OSError, subprocess.CalledProcessError):
                 if self.args.program.lower() == "crest":
                     self.args.log.write(
                         "\nx  There was another error during the xTB pre-optimization that could not be "
@@ -425,7 +410,7 @@ def xtb_opt_main(
             run_command(command, f"/{dat_dir}/{name_no_path}.out")
             natoms = open("crest_best.xyz").readlines()[0].strip()
             return natoms, True
-        except FileNotFoundError:
+        except (OSError, subprocess.CalledProcessError):
             self.args.log.write(
                 "\nx  CREST optimization failed! This might be caused by different reasons:\n"
                 "   1) In metal complexes: using metal complexes without specifying any kind of template "
@@ -446,7 +431,7 @@ def xtb_opt_main(
                     run_command(const_command, f"/{dat_dir}/{name_no_path}.out")
                     natoms = open("crest_best.xyz").readlines()[0].strip()
                     return natoms, True
-                except FileNotFoundError:
+                except (OSError, subprocess.CalledProcessError):
                     self.args.log.write(
                         "\nx  CREST optimization failed again even with --noreftopo! "
                         "Contact the administrators to check this issue in more detail.\n"
@@ -459,7 +444,7 @@ def xtb_opt_main(
                 run_command(command, f"/{dat_dir}/{name_no_path}.out")
                 natoms = open("crest_best.xyz").readlines()[0].strip()
                 return natoms, True
-            except FileNotFoundError:
+            except (OSError, subprocess.CalledProcessError):
                 self.args.log.write(
                     "\nx  CREST optimization failed again even with stacksize=\"4GB\"! "
                     "Contact the administrators to check this issue in more detail.\n"
@@ -536,7 +521,7 @@ def xtb_opt_main(
             if opt_valid:
                 if not _copy_final_crest_output(dat_dir, xyzoutall):
                     raise FileNotFoundError
-        except FileNotFoundError:
+        except (OSError, subprocess.CalledProcessError):
             self.args.log.write(
                 "\nx  CREST conformer sampling failed! Please, try other options "
                 "(i.e. include constrains, change the crest_keywords option, etc.)"
@@ -548,7 +533,7 @@ def xtb_opt_main(
         for xyz_file in xyz_files:
             name_conf = os.path.basename(Path(xyz_file)).split(".xyz")[0]
             command = ["obabel", "-ixyz", xyz_file, "-osdf", f"-O{name_conf}.sdf"]
-            subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
     
     def _sort_sdf_files_by_number(sdf_files):
         """Sort SDF files numerically (handles 1, 2, ..., 10 correctly)."""
@@ -850,8 +835,7 @@ def create_xcontrol(
     subprocess.run(
         ["crest", xyzin, "--constrain", "1"],
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+        stderr=subprocess.DEVNULL, check=True)
     
     # Build constraint section
     xcontrol_content = _build_constraint_section(

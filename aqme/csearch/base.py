@@ -257,6 +257,7 @@ class csearch:
             SystemExit: If required parameters are missing or invalid
         """
         self.start_time = time.time()
+        self.success = True
         self._initialize_args(kwargs)
         self._validate_configuration()
         self._process_input_files()  # Process inputs before setting up output directory
@@ -473,7 +474,7 @@ class csearch:
         """
         self.args.log.write(f"\nx  {message}")
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
 
     SUPPORTED_INPUTS = {
         # SMILES-based formats
@@ -631,6 +632,7 @@ class csearch:
                 try:
                     future.result()  # Raises any exceptions caught during execution
                 except Exception as e:
+                    self.success = False
                     self.args.log.write(f"CSEARCH raised an exception: {e}")
                     
     def _run_sequential_jobs(self, job_inputs, progress_bar):
@@ -858,7 +860,7 @@ class csearch:
             "-oxyz",
             f"-O{name}_{self.args.program.lower()}.xyz"
         ]
-        subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
         
     def _convert_to_xyz_com(self, name, ext):
         """Convert Gaussian input to XYZ format.
@@ -1424,6 +1426,7 @@ class csearch:
             name (str): Molecule name
         """
         if status == -1 or not valid_structure:
+            self.success = False
             self.args.log.write(
                 f"\nx  ERROR: The structure is not valid or no conformers "
                 f"were obtained from this SMILES string "

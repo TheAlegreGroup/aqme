@@ -176,7 +176,7 @@ def prepare_direct_smi(args):
     if args.name is None:
         args.log.write("\nx  Specify a name ('name' option) when using the 'smi' option!")
         args.log.finalize()
-        sys.exit()
+        sys.exit(1)
 
     name = add_prefix_suffix(args.name, args)
     original_smiles = args.smi
@@ -304,20 +304,20 @@ def prepare_csv_files(args, csearch_file):
     if os.path.getsize(csearch_file) == 0:
         args.log.write(f"File {args.input} is empty!")
         args.log.finalize()
-        sys.exit()
+        sys.exit(1)
     
     # Read and validate CSV content
     csv_smiles = pd.read_csv(csearch_file)
     if csv_smiles.empty:
         args.log.write(f"File {args.input} is empty!")
         args.log.finalize()
-        sys.exit()
+        sys.exit(1)
     
     # Validate code_name column
     if "code_name" in csv_smiles.columns and csv_smiles["code_name"].dropna().empty:
         args.log.write(f"File {args.input} has a 'code_name' column with no values.")
         args.log.finalize()
-        sys.exit()
+        sys.exit(1)
 
     # Validate molecule names
     for name in csv_smiles['code_name']:
@@ -327,7 +327,7 @@ def prepare_csv_files(args, csearch_file):
                 f"(i.e. {name}). Please, remove all the * characters."
             )
             args.log.finalize()
-            sys.exit()
+            sys.exit(1)
 
     # Validate the SMILES columns: either one plain SMILES column or one or
     # more SMILES_<name> columns (processed one after the other)
@@ -336,7 +336,7 @@ def prepare_csv_files(args, csearch_file):
     except ValueError as exc:
         args.log.write(f"\nx  {exc}")
         args.log.finalize()
-        sys.exit()
+        sys.exit(1)
     smiles_cols = [plain_col] if plain_col is not None else [col for col, _ in suffixed_cols]
     has_smiles_column = len(smiles_cols) > 0
 
@@ -374,7 +374,7 @@ def prepare_csv_files(args, csearch_file):
             "the SMILES of the molecules!"
         )
         args.log.finalize()
-        sys.exit()
+        sys.exit(1)
         
     return job_inputs
 
@@ -424,7 +424,7 @@ def generate_mol_from_csv(args, csv_smiles, index, column_index):
     except KeyError:
         args.log.write("\nx  Make sure the CSV file contains a column called 'code_name' with the names of the molecules!")
         args.log.finalize()
-        sys.exit()
+        sys.exit(1)
 
     # Initialize properties with default values
     charge = args.charge
@@ -807,7 +807,7 @@ def resolve_racerts_reacting_atoms(args, mol, input_file, log):
                 )
                 if hasattr(log, "finalize"):
                     log.finalize()
-                sys.exit()
+                sys.exit(1)
             reacting_atoms.append(atom_idx)
         return reacting_atoms
 
@@ -820,7 +820,7 @@ def resolve_racerts_reacting_atoms(args, mol, input_file, log):
             )
             if hasattr(log, "finalize"):
                 log.finalize()
-            sys.exit()
+            sys.exit(1)
 
         if not map_to_idx:
             log.write(
@@ -830,7 +830,7 @@ def resolve_racerts_reacting_atoms(args, mol, input_file, log):
             )
             if hasattr(log, "finalize"):
                 log.finalize()
-            sys.exit()
+            sys.exit(1)
 
         translated = _translate_constraint_indices(
             freeze_atoms, map_to_idx, n_indices=1, log=log
@@ -842,7 +842,7 @@ def resolve_racerts_reacting_atoms(args, mol, input_file, log):
     )
     if hasattr(log, "finalize"):
         log.finalize()
-    sys.exit()
+    sys.exit(1)
 
 
 def xyz_2_sdf(file):
@@ -1604,7 +1604,7 @@ def smi_to_mol(
                         "all mapped atom numbers must be unique across fragments "
                         "to apply constraints (including inter-fragment constraints)."
                     )
-                    sys.exit()
+                    sys.exit(1)
                 if missing_maps:
                     log.write(
                         "\nx  WARNING! Some atom-map numbers from the input SMILES were "
@@ -1613,7 +1613,7 @@ def smi_to_mol(
                         "explicitly in all fragments. Please include mapped atoms "
                         "explicitly (e.g. [H:2]) where needed."
                     )
-                    sys.exit()
+                    sys.exit(1)
                 if map_to_idx:
                     constraints_atoms = _translate_constraint_indices(
                         constraints_atoms, map_to_idx, n_indices=1, log=log)
@@ -1629,7 +1629,7 @@ def smi_to_mol(
                         "in the aggregate. Constraint indices must correspond to mapped atoms "
                         "across all fragments (e.g. [C:1].[N:2]). Stopping."
                     )
-                    sys.exit()
+                    sys.exit(1)
             constraints = [constraints_atoms, constraints_dist,
                            constraints_angle, constraints_dihedral]
 
@@ -1653,7 +1653,7 @@ def smi_to_mol(
                 f"aggregates (your SMILES has {len(smi_parts)} parts separated "
                 "by a period). Use program='rdkit' or program='crest'."
             )
-            sys.exit()
+            sys.exit(1)
 
     else:
         # Process single molecule
@@ -1704,14 +1704,14 @@ def smi_to_mol(
                     f"SMILES: {duplicated_maps}. Atom-map labels used for constraints "
                     "must be unique."
                 )
-                sys.exit()
+                sys.exit(1)
             if missing_maps:
                 log.write(
                     "\nx  WARNING! Some atom-map numbers from the input SMILES were "
                     f"not preserved after RDKit parsing: {missing_maps}. "
                     "Please ensure mapped atoms are explicitly present in the SMILES."
                 )
-                sys.exit()
+                sys.exit(1)
 
             # Translate constraint indices if mapped atoms exist
             if map_to_idx:
@@ -1733,7 +1733,7 @@ def smi_to_mol(
                     "in the molecule. Constraint indices must correspond to atom map numbers "
                     "(e.g. [C:1][N:2]). Stopping."
                 )
-                sys.exit()
+                sys.exit(1)
 
         except Chem.AtomValenceException:
             log.write(
@@ -2108,7 +2108,7 @@ def _translate_constraint_indices(constraints, map_to_idx, n_indices, log=None):
             )
             if hasattr(log, "finalize"):
                 log.finalize()
-        sys.exit()
+        sys.exit(1)
 
     translated = []
     for constraint in constraints:
@@ -2128,7 +2128,7 @@ def _translate_constraint_indices(constraints, map_to_idx, n_indices, log=None):
                     )
                     if hasattr(log, "finalize"):
                         log.finalize()
-                sys.exit()
+                sys.exit(1)
             new_constraint[i] = map_to_idx[original]
         translated.append(new_constraint)
     return translated

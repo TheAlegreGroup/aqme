@@ -122,6 +122,7 @@ class qprep:
             SystemExit: If invalid configuration or missing required parameters.
         """
         self.start_time = time.time()
+        self.success = True
         self.create_dat = create_dat
         
         # Initialize configuration
@@ -155,7 +156,7 @@ class qprep:
                 f"\nx  Format {file_format} not supported! Accepted: {', '.join(self.SUPPORTED_FORMATS)}"
             )
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
             
         # Validate QM program
         if not self.args.program or self.args.program.lower() not in self.SUPPORTED_PROGRAMS:
@@ -163,13 +164,13 @@ class qprep:
                 '\nx  Specify supported program: "gaussian" or "orca"'
             )
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
             
         # Validate QM input
         if self.args.qm_input == "" and self.create_dat:
             self.args.log.write("x  No keywords specified (qm_input=KEYWORDS_LINE).")
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
             
         # Validate gen/genecp setup
         self._validate_gen_basis()
@@ -188,14 +189,14 @@ class qprep:
                 "x  Gen(ECP) atoms specified but missing bs_nogen=BASIS_SET"
             )
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
             
         if self.args.bs_gen == "" and self.create_dat:
             self.args.log.write(
                 "x  Gen(ECP) atoms specified but missing bs_gen=BASIS_SET"
             )
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
             
     def _setup_environment(self):
         """Configure working environment and parameters."""
@@ -235,8 +236,9 @@ class qprep:
                 self.sdf_2_com(sdf_file, self.destination, file_format)
                 if self.create_dat:
                     self.args.log.write(f"o  {name} processed at {self.destination}")
-            except OSError:
-                self.args.log.write(f"x  {name} couldn't be processed!")
+            except (OSError, ValueError) as exc:
+                self.success = False
+                self.args.log.write(f"x  {name} couldn't be processed: {exc}")
                 continue
                 
             # Cleanup temporary files
@@ -255,6 +257,7 @@ class qprep:
         )
         
         if not found_coords:
+            self.success = False
             return
             
         qprep_data = {
@@ -316,7 +319,7 @@ class qprep:
                 "obabel", "-ixyz", conf_file, "-osdf", f"-O{sdf_path}",
                 "--property", f"Real charge={charge}", ";", f"Mult={mult}"
             ]
-            subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
             
             sdf_files.append(sdf_path)
             os.remove(conf_file)  # Clean up XYZ file
@@ -334,7 +337,7 @@ class qprep:
         """
         sdf_path = str(Path(file).with_suffix(".sdf"))
         command = ["obabel", "-ipdb", file, "-osdf", f"-O{sdf_path}"]
-        subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
         return [sdf_path]
         
     def _finalize(self):
