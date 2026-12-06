@@ -2384,6 +2384,11 @@ class csearch:
 
         mol.SetProp("_Name", name)
 
+        rotmatches = getDihedralMatches(mol, self.args.heavyonly)
+        if self.args.max_torsions > 0 and len(rotmatches) > self.args.max_torsions:
+            self.args.log.write(f"\nx  Too many torsions ({len(rotmatches)}). Skipping {name + self.args.output}")
+            return -1, None
+
         # detects and applies auto-detection of initial number of conformers
         if self.args.auto_sample:
             initial_confs = int(self.auto_sampling(mol,metal_atoms,metal_idx))
@@ -2391,11 +2396,6 @@ class csearch:
             initial_confs = sample
 
         update_to_rdkit = False
-
-        rotmatches = getDihedralMatches(mol, self.args.heavyonly)
-
-        if len(rotmatches) > self.args.max_torsions and self.args.max_torsions > 0:
-            self.args.log.write(f"\nx  Too many torsions ({len(rotmatches)}). Skipping {name + self.args.output}")
 
         ff = self._resolve_forcefield_for_mol(mol, name)
         cids = self.embed_conf(mol, initial_confs, coord_Map, alg_Map, mol_template, csearch_nprocs, name)
