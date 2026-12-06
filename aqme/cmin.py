@@ -69,6 +69,7 @@ import re
 import sys
 import time
 import ast
+import json
 import contextlib
 import functools
 import threading
@@ -97,6 +98,9 @@ from aqme.utils import (
     emit_task_log,
 )
 from aqme.csearch.utils import _translate_constraint_indices
+from aqme.atom_indices import (
+    atom_map_to_index, integer_index, refresh_atom_map_metadata, write_mapped_sdf,
+)
 from aqme.filter import conformer_filters, cluster_conformers
 
 SUPPORTED_FAMEX_BACKENDS = {"xtb", "tblite", "aimnet2", "mace", "orb", "so3lr", "uma"}
@@ -188,6 +192,7 @@ def _build_ase_atoms(mol, charge, mult):
     symbols = [atom.GetSymbol() for atom in mol.GetAtoms()]
     positions = mol.GetConformer().GetPositions()  # Å
     atoms = Atoms(symbols=symbols, positions=positions)
+    atoms.new_array('aqme_atom_index', np.arange(mol.GetNumAtoms()))
     atoms.info["charge"] = int(charge)
     atoms.info["spin"] = int(mult)
     return atoms
@@ -224,6 +229,9 @@ def _run_famex_worker(mol, conf_name, charge, mult, constraints, program, target
         import famex
 
         ase_atoms = _build_ase_atoms(mol, charge, mult)
+        if constraints and 'fixinternals_' in constraints:
+            from aqme.ase_constraints import coupled_famex_constraints
+            constraints = coupled_famex_constraints(constraints)
 
         explorer = famex.Explorer(
             atoms=ase_atoms,
@@ -249,6 +257,13 @@ def _run_famex_worker(mol, conf_name, charge, mult, constraints, program, target
         positions = np.asarray(optimised_atoms.get_positions(), dtype=float)  # Å
         if positions.shape != (mol.GetNumAtoms(), 3) or not np.isfinite(positions).all():
             raise ValueError("Optimization returned invalid atomic coordinates")
+        if hasattr(optimised_atoms, 'get_chemical_symbols'):
+            if optimised_atoms.get_chemical_symbols() != [a.GetSymbol() for a in mol.GetAtoms()]:
+                raise ValueError("Optimization returned an atom ordering mismatch")
+        if hasattr(optimised_atoms, 'arrays'):
+            identities = optimised_atoms.arrays.get('aqme_atom_index')
+            if identities is None or not np.array_equal(identities, np.arange(mol.GetNumAtoms())):
+                raise ValueError("Optimization lost or reordered atom identity indices")
         conf = mol.GetConformer()
         for i, (x, y, z) in enumerate(positions):
             conf.SetAtomPosition(i, Point3D(x, y, z))
@@ -502,7 +517,7 @@ class cmin:
                 if mol is not None:
                     mol.SetProp("Real charge", str(charge))
                     mol.SetProp("Mult", str(mult))
-                    writer.write(mol)
+                    write_mapped_sdf(writer, mol)
             writer.close()
             prepared_files.append(str(sdf_file))
         return prepared_files
@@ -617,6 +632,7 @@ class cmin:
         symbols = [atom.GetSymbol() for atom in mol.GetAtoms()]
         positions = mol.GetConformer().GetPositions()  # Å
         atoms = Atoms(symbols=symbols, positions=positions)
+        atoms.new_array('aqme_atom_index', np.arange(mol.GetNumAtoms()))
         atoms.info["charge"] = int(charge)
         atoms.info["spin"] = int(mult)
         return atoms
@@ -630,12 +646,7 @@ class cmin:
 
     def _get_atom_map_to_idx(self, mol):
         """Return atom-map-number to RDKit-index mapping, if present."""
-        map_to_idx = {}
-        for atom in mol.GetAtoms():
-            atom_map = atom.GetAtomMapNum()
-            if atom_map:
-                map_to_idx[atom_map] = atom.GetIdx()
-        return map_to_idx
+        return atom_map_to_index(mol)
 
     def _prepare_constraint_indices(self, mol, constraints, n_indices):
         """Translate atom-map numbers when available, otherwise keep direct indices."""
@@ -697,8 +708,10 @@ class cmin:
                 )
 
             try:
-                atom_indices = [int(idx) for idx in constraint[:n_indices]]
+                atom_indices = [integer_index(idx) for idx in constraint[:n_indices]]
                 target_value = float(constraint[n_indices])
+                if not np.isfinite(target_value) or len(set(atom_indices)) != n_indices:
+                    raise ValueError("Constraint targets must be finite and atom indices distinct")
             except (TypeError, ValueError) as exc:
                 raise ValueError(
                     f"\nx  Invalid numeric value in {arg_name}: {constraint}"
@@ -716,6 +729,7 @@ class cmin:
 
     def _build_famex_constraints(self, mol):
         """Builds FAMEX constraints using local copies to prevent accumulation."""
+        atom_map_to_index(mol)
         
         # Get user-defined constraints from the command line/args
         user_dist = self._as_constraint_list(getattr(self.args, "constraints_dist", []))
@@ -959,6 +973,9 @@ class cmin:
 
         self._log_famex_citation()
         constraints = self._build_famex_constraints(tasks[0][0])
+        # SDF records are independent graphs; resolve user labels separately
+        # for each conformer before any worker starts.
+        task_constraints = [self._build_famex_constraints(task[0]) for task in tasks[1:]]
 
         # Some backends import dependencies only when creating or running the
         # calculator. Finish the first job before launching the rest, so those
@@ -999,21 +1016,21 @@ class cmin:
                 max_workers=nprocs, mp_context=multiprocessing.get_context(start_method),
                 initializer=_init_worker_env,
             )
-            submit = lambda task: executor.submit(
+            submit = lambda task, task_constraint: executor.submit(
                 _run_famex_serialized_worker,
                 task[0].ToBinary(Chem.PropertyPickleOptions.AllProps | Chem.PropertyPickleOptions.CoordsAsDouble),
                 *task[1:],
-                constraints, self.args.program, target, fmax, steps
+                task_constraint, self.args.program, target, fmax, steps
             )
         else:
             executor = concurrent.futures.ThreadPoolExecutor(max_workers=nprocs)
-            submit = lambda task: executor.submit(
+            submit = lambda task, task_constraint: executor.submit(
                 run_with_log_buffer, self._optimize_with_famex,
-                self.args.log, *task, constraints
+                self.args.log, *task, task_constraint
             )
 
         with executor:
-            futures_list = [submit(task) for task in tasks]
+            futures_list = [submit(task, spec) for task, spec in zip(tasks, task_constraints)]
             # Flush only after all worker output suppression contexts have ended.
             concurrent.futures.wait(futures_list)
 
@@ -1062,7 +1079,7 @@ class cmin:
 
         # Write all conformers before filtering
         for cid in sorted_cids:
-            self.sdwriterall.write(outmols[cid])
+            write_mapped_sdf(self.sdwriterall, outmols[cid])
         self.sdwriterall.close()
 
         # Apply energy + RMSD filters
@@ -1075,7 +1092,7 @@ class cmin:
         filtered_mols = [outmols[cid] for cid in selected_cids]
 
         for mol in filtered_mols:
-            self.sdwriter.write(mol)
+            write_mapped_sdf(self.sdwriter, mol)
         self.sdwriter.close()
 
         final_count = len(filtered_mols)
@@ -1128,7 +1145,7 @@ class cmin:
 
     def _apply_automatic_metal_constraints(self, mol, current_dist_constraints):
         """
-        Creates haptic constraints based on map numbers (1000, 2000, etc.)
+        Creates haptic constraints from explicit AQME_HAPTIC_GROUPS metadata
         without modifying the persistent self.args object.
         """
         # 1. Ensure map numbers are set from SDF properties if missing
@@ -1141,13 +1158,18 @@ class cmin:
         total_dist = [list(c) for c in current_dist_constraints]
         
         haptic_groups = {}
+        mapping = atom_map_to_index(mol)
+        if mol.HasProp("AQME_HAPTIC_GROUPS"):
+            for label, prefix, offset in json.loads(mol.GetProp("AQME_HAPTIC_GROUPS")):
+                if label not in mapping:
+                    raise ValueError(f"Haptic atom-map label {label} is missing")
+                atom = mol.GetAtomWithIdx(mapping[label])
+                atom.SetIntProp("AQME_HAPTIC_GROUP", int(prefix))
+                atom.SetIntProp("AQME_HAPTIC_OFFSET", int(offset))
         for atom in mol.GetAtoms():
-            map_num = atom.GetAtomMapNum()
-            if map_num >= 1000:
-                group_prefix = (map_num // 1000) * 1000
-                if group_prefix not in haptic_groups:
-                    haptic_groups[group_prefix] = []
-                haptic_groups[group_prefix].append(atom)
+            if atom.HasProp("AQME_HAPTIC_GROUP"):
+                prefix = atom.GetIntProp("AQME_HAPTIC_GROUP")
+                haptic_groups.setdefault(prefix, []).append(atom)
 
         if not haptic_groups:
             return total_dist
@@ -1175,17 +1197,18 @@ class cmin:
 
             # Ensure the metal has a map number below 1000
             metal_map = closest_metal.GetAtomMapNum()
-            if metal_map == 0 or metal_map >= 1000:
-                existing_maps = [a.GetAtomMapNum() for a in mol.GetAtoms() if 0 < a.GetAtomMapNum() < 1000]
+            if metal_map == 0:
+                existing_maps = [a.GetAtomMapNum() for a in mol.GetAtoms() if a.GetAtomMapNum() > 0]
                 metal_map = max(existing_maps) + 1 if existing_maps else 1
                 closest_metal.SetAtomMapNum(metal_map)
 
             # Target atoms 1, 3, and 5 of the ring
-            target_maps = [prefix, prefix + 2, prefix + 4]
+            target_maps = [a.GetAtomMapNum() for a in atoms if a.GetIntProp("AQME_HAPTIC_OFFSET") in (0, 2, 4)]
             for t_map in target_maps:
                 if any(a.GetAtomMapNum() == t_map for a in atoms):
                     total_dist.append([t_map, metal_map, dist_val])
 
             self.args.log.write(f"\n   o  Group {prefix}: Applying {ring_size}-member ring constraints ({dist_val} A).")
 
+        refresh_atom_map_metadata(mol)
         return total_dist
