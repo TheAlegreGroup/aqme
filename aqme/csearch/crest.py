@@ -418,19 +418,20 @@ def xtb_opt_main(
     
     def _run_crest_with_fallbacks(self, command, dat_dir, name_no_path, constrained_opt, const_command=None):
         """Run CREST with multiple fallback strategies."""
+        output_file = str(Path(dat_dir) / f"{name_no_path}.out")
         try:
-            run_command(command, f"/{dat_dir}/{name_no_path}.out")
+            run_command(command, output_file)
             natoms = open("crest_best.xyz").readlines()[0].strip()
             return natoms, True
         except (OSError, subprocess.CalledProcessError) as exc:
-            _log_crest_failure(self.args.log, f"/{dat_dir}/{name_no_path}.out", exc)
+            _log_crest_failure(self.args.log, output_file, exc)
             self.args.log.write(
                 "\nx  CREST optimization failed! This might be caused by different reasons:\n"
                 "   1) In metal complexes: using metal complexes without specifying any kind of template "
                 "in the complex_type option (i.e. squareplanar).\n"
                 "   2) In TSs: include the \"--noreftopo\" option in CREST with the crest_keywords option "
                 "(i.e. crest_keywords=\"--noreftopo\").\n"
-                "   3) In big systems: increase stacksize with the stacksize option (i.e. stacksize=\"4GB\")."
+                "   3) In big systems: increase stacksize with the stacksize option (i.e. stacksize=\"4G\")."
             )
             
             # Try with --noreftopo if constraints are present
@@ -441,11 +442,11 @@ def xtb_opt_main(
                         "WARNING! Check that your geometry doesn't isomerize!\n"
                     )
                     const_command.append('--noreftopo')
-                    run_command(const_command, f"/{dat_dir}/{name_no_path}.out")
+                    run_command(const_command, output_file)
                     natoms = open("crest_best.xyz").readlines()[0].strip()
                     return natoms, True
                 except (OSError, subprocess.CalledProcessError) as exc:
-                    _log_crest_failure(self.args.log, f"/{dat_dir}/{name_no_path}.out", exc)
+                    _log_crest_failure(self.args.log, output_file, exc)
                     self.args.log.write(
                         "\nx  CREST optimization failed again even with --noreftopo! "
                         "Contact the administrators to check this issue in more detail.\n"
@@ -453,15 +454,15 @@ def xtb_opt_main(
             
             # Try with increased stacksize
             try:
-                self.args.log.write("\no  Trying the CREST calculations with stacksize=\"4GB\".")
-                os.environ["OMP_STACKSIZE"] = '4GB'
-                run_command(command, f"/{dat_dir}/{name_no_path}.out")
+                self.args.log.write("\no  Trying the CREST calculations with stacksize=\"4G\".")
+                retry_env = dict(os.environ, OMP_STACKSIZE='4G')
+                run_command(command, output_file, env=retry_env)
                 natoms = open("crest_best.xyz").readlines()[0].strip()
                 return natoms, True
             except (OSError, subprocess.CalledProcessError) as exc:
-                _log_crest_failure(self.args.log, f"/{dat_dir}/{name_no_path}.out", exc)
+                _log_crest_failure(self.args.log, output_file, exc)
                 self.args.log.write(
-                    "\nx  CREST optimization failed again even with stacksize=\"4GB\"! "
+                    "\nx  CREST optimization failed again even with stacksize=\"4G\"! "
                     "Contact the administrators to check this issue in more detail.\n"
                 )
                 return None, False
@@ -698,7 +699,7 @@ def xtb_opt_main(
     
     # Return results based on method
     if method_opt == 'crest':
-        return 1
+        return 1 if opt_valid else -1
     else:  # xtb
         return mol_rd, energy_kcal, opt_valid
 

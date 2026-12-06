@@ -216,6 +216,11 @@ the FAMEX and MACE versions used by that run to avoid silent protocol changes.
        out-of-range atom warning. Keeping all internal indices zero-based
        preserves methane/water connectivity through both optimization stages.
 
+CREST recovery uses the OpenMP-compatible ``4G`` stack-size value for the retry
+process, leaving the parent's stack-size setting intact. A failed sampling run
+returns a failure status to CSEARCH. Unconstrained NCI recovery keeps CREST's
+topology checks enabled.
+
 The review also corrected the CMIN integration test to read the filtered SDF
 and ``All_confs`` separately and check that selected energies belong to the
 optimized ensemble. The empty-conformer regression now expects failed rows to
