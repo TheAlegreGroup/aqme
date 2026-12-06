@@ -16,6 +16,8 @@ orbs:
 # See: https://circleci.com/docs/2.0/configuration-reference/#jobs
 jobs:
   build-and-test: # This is the name of the job, feel free to change it to better match what you're trying to do!
+    # Two bins share CSEARCH; the third retains every other module in order.
+    parallelism: 3
     # These next lines defines a Docker executors: https://circleci.com/docs/2.0/executor-types/
     # You can specify an image from Dockerhub or use one of the convenience images from CircleCI's Developer Hub
     # A list of available CircleCI Docker convenience images are available here: https://circleci.com/developer/images/image/cimg/python
@@ -67,6 +69,7 @@ jobs:
           # install and run pytest
           pip install pytest
           pip install pytest-cov
+          pip install coverage==7.18.0
           pip install pytest-mock
       - save_cache:
           key: aqme-pip-v1-{{ arch }}-{{ checksum "environment/env_aqme.yaml" }}-{{ checksum "setup.py" }}
@@ -76,8 +79,19 @@ jobs:
           source activate base
           conda activate cheminf
           export OMP_NUM_THREADS=1
-          python scripts/mutation_smoke.py --artifacts /tmp/aqme-mutation-artifacts
-          python scripts/run_tests.py --artifacts /tmp/aqme-test-artifacts -v --durations=20 --cov=aqme --cov-branch
+          export OPENBLAS_NUM_THREADS=1
+          export MKL_NUM_THREADS=1
+          test "$CIRCLE_NODE_TOTAL" = 3
+          mkdir -p /tmp/aqme-mutation-artifacts
+          if [ "$CIRCLE_NODE_INDEX" -eq 2 ]; then
+            python scripts/mutation_smoke.py --artifacts /tmp/aqme-mutation-artifacts
+          fi
+          python scripts/run_tests.py --ci-bin "$CIRCLE_NODE_INDEX" --artifacts /tmp/aqme-test-artifacts -v --durations=20 --cov=aqme --cov-branch
+
+          # Distinct filenames prevent parallel workspace layers from colliding.
+          mkdir -p /tmp/aqme-ci-workspace/coverage-data
+          cp /tmp/aqme-test-artifacts/.coverage "/tmp/aqme-ci-workspace/coverage-data/.coverage.bin-${CIRCLE_NODE_INDEX}"
+          cp /tmp/aqme-test-artifacts/ci-plan.json "/tmp/aqme-ci-workspace/coverage-data/plan-${CIRCLE_NODE_INDEX}.json"
       - store_artifacts:
           path: /tmp/aqme-mutation-artifacts
       - store_test_results:
@@ -85,23 +99,27 @@ jobs:
       - store_artifacts:
           path: /tmp/aqme-test-artifacts
       - persist_to_workspace:
-          root: /tmp/aqme-test-artifacts
+          root: /tmp/aqme-ci-workspace
           paths:
-            - coverage.xml
-            - junit.xml
+            - coverage-data
 
-  # the codecov orb doesn't work with the miniconda docker, so the coverage report
-  # needs to be stored and loaded in a new job using a python docker
+  # Combine branch measurements from all three bins before uploading one report.
   codecov-coverage:
     docker:
-      - image: cimg/python:3.12
+      - image: cimg/python:3.14
     steps:
-      - attach_workspace:
-          at: /tmp
-      # this checkout step is necessary to avoid an issue in which codecov thinks the report is empty
       - checkout
+      - attach_workspace:
+          at: /tmp/aqme-ci-workspace
+      - run:
+          name: Validate all CI bins and combine branch coverage
+          command: |
+            python -m pip install coverage==7.18.0
+            python scripts/combine_ci_coverage.py --data-dir /tmp/aqme-ci-workspace/coverage-data --report /tmp/aqme-combined-coverage/coverage.xml
+      - store_artifacts:
+          path: /tmp/aqme-combined-coverage
       - codecov/upload:
-          file: /tmp/coverage.xml
+          file: /tmp/aqme-combined-coverage/coverage.xml
           token: CODECOV_TOKEN
 # Invoke jobs via workflows
 # See: https://circleci.com/docs/2.0/configuration-reference/#workflows

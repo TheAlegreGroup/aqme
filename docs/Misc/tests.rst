@@ -42,11 +42,41 @@ It excludes model downloads and native geometry optimization. The default
 ``--tier all`` runs both tiers, and CircleCI continues to run the complete suite.
 Existing scientific test assertions are not changed by tier selection.
 
+Three CI bins
+-------------
+
+CircleCI runs three containers simultaneously. Bins 0 and 1 share the cases in
+``tests/test_csearch.py``, balanced with reference timings from pipeline 970.
+Bin 2 runs every other test, keeping the existing module and case order.
+Tests run sequentially within each container, in a private temporary workspace.
+The mutation smoke check runs once, in bin 2.
+
+The assignment is calculated from pytest's collected test IDs, so new tests are
+included automatically. New CSEARCH cases use a small default timing estimate;
+update ``CSEARCH_TIMINGS`` in ``scripts/ci_bins.py`` when new slow cases or
+protocol changes materially alter the balance. Existing scientific assertions
+are unchanged by the split.
+
+To reproduce a bin locally, select its zero-based index:
+
+.. code-block:: shell
+
+   python scripts/run_tests.py --ci-bin 0 -q --cov=aqme --cov-branch
+   python scripts/run_tests.py --ci-bin 1 -q --cov=aqme --cov-branch
+   python scripts/run_tests.py --ci-bin 2 -q --cov=aqme --cov-branch
+
+Every bin writes ``ci-plan.json`` with its selected IDs and a digest of the
+complete collection. An empty bin fails. The coverage job requires all three
+plans and branch measurement files, checks that their IDs cover the same suite
+exactly once, and combines them before generating one Codecov report. Per-bin
+JUnit reports and failure diagnostics remain separate artifacts. No CircleCI
+timing-history service is required for the initial split.
+
 Check that regressions detect faults
 -----------------------------------
 
-CircleCI collects branch coverage and runs a short mutation smoke check before
-the complete test suite. The check first verifies that selected new regressions
+CircleCI collects branch coverage in every bin and runs a short mutation smoke
+check once, before bin 2's tests. The check first verifies that selected new regressions
 pass, then introduces representative shared-default and unsorted-energy bugs
 into disposable source copies. It succeeds only if the regressions detect both
 faults as test failures, without collection or fixture errors.
