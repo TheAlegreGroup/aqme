@@ -21,10 +21,10 @@ General
      Option to parse the variables using a yaml file (specify the filename)
    charge : int, default=None
      Charge for FAMEX calculations. If not set, read from SDF 'Real charge'
-     property; if missing, defaults to 0.
+     property; if missing, infer the molecular formal charge.
    mult : int, default=None
      Multiplicity for FAMEX calculations. If not set, read from SDF 'Mult'
-     property; if missing, defaults to 1.
+     property; if missing, infer it from the radical-electron count.
    ewin_cmin : float, default=50.0
      Energy window in kcal/mol to discard conformers after optimization.
    initial_energy_threshold : float, default=0.0001
@@ -98,6 +98,7 @@ from aqme.utils import (
     emit_task_log,
 )
 from aqme.csearch.utils import _translate_constraint_indices
+from aqme.charge import resolve_charge_mult, store_charge_mult
 from aqme.atom_indices import (
     atom_map_to_index, integer_index, refresh_atom_map_metadata, write_mapped_sdf,
 )
@@ -945,10 +946,6 @@ class cmin:
 
     def compute_cmin(self, sdf_file):
         """Write optimized conformers and return whether any were saved."""
-        charge, mult = self._determine_charge_mult(sdf_file)
-        self.args.log.write(
-            f"\n   charge={charge}  mult={mult}  program={self.args.program}"
-        )
 
         cenergy, outmols = [], []
         nprocs = getattr(self.args, "nprocs", None)
@@ -961,6 +958,10 @@ class cmin:
         tasks = []
         for i, mol in enumerate(self.mols):
             if mol is not None:
+                charge, mult = resolve_charge_mult(
+                    getattr(self.args, 'charge', None), getattr(self.args, 'mult', None), mol
+                )
+                store_charge_mult(mol, charge, mult)
                 conf_name = f"{self.name}_conf_{i}"
                 tasks.append((mol, conf_name, charge, mult))
         if not tasks:
@@ -970,6 +971,9 @@ class cmin:
             self.sdwriterall.close()
             self.sdwriter.close()
             return False
+
+        for charge, mult in dict.fromkeys((task[2], task[3]) for task in tasks):
+            self.args.log.write(f"\n   charge={charge}  mult={mult}  program={self.args.program}")
 
         self._log_famex_citation()
         constraints = self._build_famex_constraints(tasks[0][0])
@@ -985,6 +989,7 @@ class cmin:
         except ImportError as exc:
             self._abort_backend_dependency_error(exc)
         if ok:
+            store_charge_mult(mol, tasks[0][2], tasks[0][3])
             outmols.append(Chem.Mol(mol))
             cenergy.append(energy)
         tasks = tasks[1:]
@@ -1035,7 +1040,7 @@ class cmin:
             concurrent.futures.wait(futures_list)
 
             # Preserve input order for equal energies, regardless of completion order.
-            for future in futures_list:
+            for future, task in zip(futures_list, tasks):
                 try:
                     result = future.result()
                     if not use_processes:
@@ -1048,6 +1053,7 @@ class cmin:
                         else:
                             mol, energy, ok = result
                         if ok:
+                            store_charge_mult(mol, task[2], task[3])
                             pmol = Chem.Mol(mol)
                             outmols.append(pmol)
                             cenergy.append(energy)
@@ -1074,8 +1080,6 @@ class cmin:
         # Add properties
         for cid in sorted_cids:
             outmols[cid].SetProp("Energy", str(cenergy[cid]))
-            outmols[cid].SetProp("Real charge", str(charge))
-            outmols[cid].SetProp("Mult", str(mult))
 
         # Write all conformers before filtering
         for cid in sorted_cids:
@@ -1086,7 +1090,13 @@ class cmin:
         self.args.log.write(
             f"o  Applying filters after {self.args.program} minimisation"
         )
-        selected_cids = conformer_filters(self, sorted_cids, cenergy, outmols)
+        state_groups = {}
+        for cid in sorted_cids:
+            state_groups.setdefault(resolve_charge_mult(mol=outmols[cid]), []).append(cid)
+        selected_cids = []
+        for cids in state_groups.values():
+            selected_cids.extend(conformer_filters(self, cids, cenergy, outmols))
+        selected_cids.sort(key=lambda cid: cenergy[cid])
 
         # Write filtered conformers
         filtered_mols = [outmols[cid] for cid in selected_cids]
@@ -1106,9 +1116,17 @@ class cmin:
                 f"filters ({self.name})"
             )
             output_sdf = self.cmin_folder / (self.name + self.args.output)
-            clustered_mols = cluster_conformers(
-                self, filtered_mols, "rdkit", output_sdf, self.name, int(self.args.sample)
-            )
+            groups = {}
+            for mol in filtered_mols:
+                groups.setdefault(resolve_charge_mult(mol=mol), []).append(mol)
+            clustered_mols = []
+            for group in groups.values():
+                if len(group) > int(self.args.sample):
+                    group = cluster_conformers(self, group, "rdkit", output_sdf, self.name, int(self.args.sample))
+                clustered_mols.extend(group)
+            with Chem.SDWriter(str(output_sdf)) as writer:
+                for mol in clustered_mols:
+                    write_mapped_sdf(writer, mol)
             filtered_mols = clustered_mols
             final_count = len(clustered_mols)
 
@@ -1121,6 +1139,7 @@ class cmin:
             saved_mols = mol_from_sdf_or_mol_or_mol2(str(output_sdf), "cmin", self.args)
             for i, mol in enumerate(saved_mols):
                 conf_label = f"{self.name}_filtered_conf_{i}"
+                charge, mult = resolve_charge_mult(mol=mol)
                 freq_result = self._calculate_frequencies(mol, conf_label, charge, mult)
                 if freq_result is not None:
                     freq_result["sdf_file"] = str(output_sdf)
