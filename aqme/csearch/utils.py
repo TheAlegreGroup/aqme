@@ -489,7 +489,12 @@ def _stable_csearch_setting(value):
 
 def _dedup_key_from_mol_config(mol_config):
     """Build a deduplication key that keeps different generation settings separate."""
-    return (mol_config[0],) + tuple(
+    original = mol_config[11] if len(mol_config) > 11 else mol_config[0]
+    # A mapped H can be one of several equivalent hydrogens. Different input
+    # representations need their own generation rather than guessing which
+    # coordinate of a shared, already-generated structure carried that label.
+    hydrogen_identity = str(original) if re.search(r"\[(?:\d+)?H(?::|[+-])[^]]*\]", str(original)) else None
+    return (mol_config[0], hydrogen_identity) + tuple(
         _stable_csearch_setting(value) for value in mol_config[2:11]
     )
 

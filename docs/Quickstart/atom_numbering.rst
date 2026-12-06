@@ -45,6 +45,9 @@ Explicit numbered hydrogens are supported, including ``C(O[H:1])(C)`` and
 ``CCO[H:1]``. Both contain ethanol with nine explicit atoms after hydrogens are
 added. Label ``1`` belongs to the oxygen-bound H. Its coordinate row can change
 between representations; its label and connectivity must not.
+Identical CSV rows can reuse an ensemble while preserving its existing labels.
+Different representations containing numbered H atoms are generated separately
+so AQME does not guess between symmetry-equivalent hydrogens in a shared ensemble.
 
 .. code-block:: shell
 

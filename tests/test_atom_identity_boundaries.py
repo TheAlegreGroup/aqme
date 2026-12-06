@@ -20,6 +20,7 @@ from aqme.csearch.crest import create_xcontrol, nci_ts_mol
 from aqme.csearch.utils import (
     _translate_constraint_indices, label_haptic_ring_atoms, minimize_rdkit_energy,
     resolve_racerts_reacting_atoms, smi_to_mol, smiles_metadata_for_csearch,
+    _dedup_key_from_mol_config,
 )
 from aqme.qdescp import PropertyCalculator, qdescp
 from aqme.qdescp_utils import (
@@ -255,6 +256,26 @@ def test_qdescp_alias_preserves_hydrogen_identity(tmp_path, smiles):
     mol = Chem.SDMolSupplier(str(alias), removeHs=False)[0]
     atom = mol.GetAtomWithIdx(atom_map_to_index(mol)[1])
     assert atom.GetSymbol() == 'H' and atom.GetNeighbors()[0].GetSymbol() == 'O'
+
+
+def test_identical_csv_alias_keeps_a_specific_methylene_hydrogen(tmp_path):
+    smiles = 'C([H:1])(O)C'
+    mol = molecule(smiles)
+    mol.SetProp('SMILES_INPUT', smiles)
+    source = write_sdf(tmp_path / 'source.sdf', [mol])
+    alias = tmp_path / 'alias.sdf'
+    original_index = atom_map_to_index(mol)[1]
+    qdescp.__new__(qdescp)._write_qdescp_alias_sdf(source, alias, smiles_metadata_for_csearch(smiles))
+    actual = Chem.SDMolSupplier(str(alias), removeHs=False)[0]
+    assert atom_map_to_index(actual)[1] == original_index
+    np.testing.assert_allclose(actual.GetConformer().GetAtomPosition(original_index),
+                               mol.GetConformer().GetAtomPosition(original_index), atol=5e-5)
+
+
+def test_different_numbered_h_representations_do_not_guess_a_shared_identity():
+    first = ('CCO', 'first', 0,1,[],[],[],[],None,[],1,'C([H:1])(O)C')
+    second = first[:1] + ('second',) + first[2:11] + ('[H:1]C(O)C',)
+    assert _dedup_key_from_mol_config(first) != _dedup_key_from_mol_config(second)
 
 
 @pytest.mark.parametrize('records', [1,3])

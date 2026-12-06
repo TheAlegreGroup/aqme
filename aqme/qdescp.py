@@ -1307,8 +1307,10 @@ class qdescp:
             else:
                 mol_name = f"{alias_stem}_conf_{i + 1}"
             mol.SetProp('_Name', mol_name)
-            for atom in mol.GetAtoms():
-                atom.SetAtomMapNum(0)
+            same_input = mol.HasProp('SMILES_INPUT') and mol.GetProp('SMILES_INPUT') == str(metadata['original_smiles'])
+            if not same_input:
+                for atom in mol.GetAtoms():
+                    atom.SetAtomMapNum(0)
             mol.SetProp('SMILES', str(metadata['canonical_smiles']))
             mol.SetProp('_AQME_CANONICAL_SMILES', str(metadata['canonical_smiles']))
             mol.SetProp('_AQME_ORIGINAL_SMILES', str(metadata['original_smiles']))
