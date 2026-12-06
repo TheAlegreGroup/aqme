@@ -960,6 +960,8 @@ class qdescp:
 
         # 3. calculate the descriptors and write the CSVs of each SMILES column
         # (inside its QDESCP/<name> folder)
+        if not any(group['files'] for group in groups):
+            self.success = False
         for group in groups:
             if not group['files']:
                 continue

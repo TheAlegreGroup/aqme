@@ -201,3 +201,18 @@ def test_csv_postprocessing_does_not_fill_missing_values_from_same_smiles(tmp_pa
         assert result['code_name'].tolist() == ['missing_atom', 'good']
         assert pd.isna(result['atom_charge'][0])
         assert result['HOMO'].tolist() == [-6.0, -5.0]
+
+
+@pytest.mark.parametrize('boltzmann', [False, True])
+def test_all_empty_smiles_groups_report_failure_without_aborting(tmp_path, monkeypatch, boltzmann):
+    obj, _ = runner()
+    obj.args.geom_opt = True
+    obj.args.boltz = boltzmann
+    obj.args.initial_dir = tmp_path
+    source = tmp_path / 'empty_groups.csv'
+    pd.DataFrame({'code_name': ['bad'], 'SMILES_a': ['CCO'], 'SMILES_b': ['CO']}).to_csv(source, index=False)
+    monkeypatch.setattr(obj, 'initial_csearch_run', lambda *args, **kwargs: [])
+    monkeypatch.setattr(obj, '_run_qdescp_cmin', lambda *args, **kwargs: pytest.fail('CMIN must not run an empty group'))
+    monkeypatch.setattr(obj, 'qdescp_descriptor_workflow', lambda *args: pytest.fail('Descriptors must not run an empty group'))
+    obj.qdescp_multi_smiles_workflow(str(source), tmp_path / 'QDESCP', tmp_path / 'boltz', [], [('SMILES_a', 'a'), ('SMILES_b', 'b')])
+    assert not obj.success
