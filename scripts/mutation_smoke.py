@@ -56,6 +56,8 @@ MUTATIONS = (
      "tests/test_charge_mult_handoffs.py::test_cmin_keeps_each_records_state_through_backend_filters_and_frequency"),
     ("xyz_loses_multiplicity", "aqme/charge.py", "file_mult=values.get('mult')", "file_mult=None",
      "tests/test_charge_mult_handoffs.py::test_xyz_state_is_read_from_its_own_frame"),
+    ("xyz_reuses_first_frame_state", "aqme/cmin.py", "zip(mols, states)", "zip(mols, [states[0]] * len(mols))",
+     "tests/test_charge_mult_frame_alignment.py::test_xyz_frame_states_stay_paired_after_real_conversion"),
 )
 
 

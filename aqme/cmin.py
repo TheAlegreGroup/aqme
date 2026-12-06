@@ -90,7 +90,6 @@ from aqme.utils import (
     load_variables,
     mol_from_sdf_or_mol_or_mol2,
     add_prefix_suffix,
-    read_xyz_charge_mult,
     set_destination,
     famex_ref,
     is_nested_call,
@@ -98,7 +97,7 @@ from aqme.utils import (
     emit_task_log,
 )
 from aqme.csearch.utils import _translate_constraint_indices
-from aqme.charge import resolve_charge_mult, store_charge_mult
+from aqme.charge import resolve_charge_mult, store_charge_mult, xyz_frame_states
 from aqme.atom_indices import (
     atom_map_to_index, integer_index, refresh_atom_map_metadata, write_mapped_sdf,
 )
@@ -510,14 +509,16 @@ class cmin:
                 ["obabel", "-ixyz", file, "-osdf", f"-O{sdf_file}"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, check=True)
-            charge = self.args.charge if self.args.charge is not None else read_xyz_charge_mult(file)[0]
-            mult = self.args.mult if self.args.mult is not None else read_xyz_charge_mult(file)[1]
+            states = xyz_frame_states(file)
             mols = [mol for mol in Chem.SDMolSupplier(str(sdf_file), removeHs=False)]
+            if len(mols) != len(states):
+                raise ValueError(f'XYZ conversion changed the number of frames in {file}')
             writer = Chem.SDWriter(str(sdf_file))
-            for mol in mols:
+            for mol, (charge, mult) in zip(mols, states):
                 if mol is not None:
-                    mol.SetProp("Real charge", str(charge))
-                    mol.SetProp("Mult", str(mult))
+                    store_charge_mult(mol, *resolve_charge_mult(
+                        self.args.charge, self.args.mult, file_charge=charge, file_mult=mult
+                    ))
                     write_mapped_sdf(writer, mol)
             writer.close()
             prepared_files.append(str(sdf_file))

@@ -58,6 +58,26 @@ def xyz_charge_mult(comment):
     return resolve_charge_mult(file_charge=values.get('charge'), file_mult=values.get('mult'))
 
 
+def xyz_frame_states(path):
+    """Read states in frame order without borrowing metadata from another frame."""
+    states = []
+    with open(path, encoding='utf-8') as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            count = state_integer(line.strip(), 'XYZ atom count')
+            if count < 1:
+                raise ValueError('XYZ atom count must be positive')
+            comment = next(handle, None)
+            if comment is None:
+                raise ValueError('XYZ frame is missing its comment')
+            states.append(xyz_charge_mult(comment))
+            for _ in range(count):
+                if next(handle, None) is None:
+                    raise ValueError('XYZ frame has fewer coordinates than its atom count')
+    return states
+
+
 def write_xyz_with_state(mol, path, charge=None, mult=None):
     """Keep the effective state in an XYZ comment for subsequent AQME modules."""
     charge, mult = resolve_charge_mult(charge, mult, mol)
