@@ -5,11 +5,12 @@ Versions
 ========
 
 Version 2.1.0 [`url <https://github.com/jvalegre/aqme/releases/tag/2.1.0>`__]
+   -  Default environment includes xTB 6.8.0 and TBLITE; removes the old xTB libgfortran=14.2.0 workaround
    -  Adding constraints to RDKit in CSEARCH
    -  Non covalent smiles are well treated in RDKit
    -  Automatic recognition of haptic ligands in organometallic complexes in CSEARCH and CMIN
    -  Adding constraints to CMIN
-   -  Minimization in CMIN are able thorugh xTB and MLPs using QME
+   -  Geometry optimization in CMIN through FAMEX with xTB/TBLITE and machine-learning potentials
    -  Rework of CMIN and QDESCP modules calling xTB, implemented now with tblite
    -  Rework of the filtering of conformers in CSEARCH, nos using energy, PMI and RMSD in a faster way.
    -  Implemented RacerTS that enables to sample conformers from 3D structures freezing some atoms

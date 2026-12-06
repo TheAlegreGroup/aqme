@@ -46,7 +46,7 @@ Step 1: CSEARCH conformational sampling
 
 .. code:: shell
 
-   python -m aqme --csearch --program rdkit --destination Strychnine_sdf_files --name Strychnine --smi "C1CN2CC3=CCO[C@H]4CC(=O)N5[C@H]6[C@H]4[C@H]3C[C@H]2[C@@]61C7=CC=CC=C75"
+   python -m aqme --csearch --destination Strychnine_sdf_files --name Strychnine --smi "C1CN2CC3=CCO[C@H]4CC(=O)N5[C@H]6[C@H]4[C@H]3C[C@H]2[C@@]61C7=CC=CC=C75"
 
 
 Step 2: Creating Gaussian input files for optimization and frequency with QPREP

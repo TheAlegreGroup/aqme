@@ -84,9 +84,8 @@ def geom_filter(self, mol_ensemb, mol_geom, geom):
         mol_ensemb (rdkit.Chem.Mol): Molecule ensemble with all conformers
         mol_geom (rdkit.Chem.Mol): Specific conformer to test
         geom (list): Geometry rule specification
-            - Empty list [] means no filtering
-            - ['Ir_squareplanar'] for Ir complex special rule
-            - [SMARTS, THRESHOLD] for custom geometric constraints
+        (empty list for no filtering, ['Ir_squareplanar'] for the Ir special
+        rule, or [SMARTS, THRESHOLD] for a custom geometric constraint).
 
     Returns:
         bool: True if molecule passes all geometric rules, False otherwise
@@ -209,8 +208,8 @@ def check_geometric_match(self, mol_ensemb, mol_geom, match_type, geom):
         mol_geom (rdkit.Chem.Mol): Specific conformer for geometry calculation
         match_type (str): Type of matching ('regular_rule' or 'Ir_squareplanar')
         geom (list): Geometry specification
-            For regular_rule: [SMARTS, threshold_value]
-            For Ir_squareplanar: [atom1, atom2, atom3, angle_value]
+        ([SMARTS, threshold_value] for regular_rule, or
+        [atom1, atom2, atom3, angle_value] for Ir_squareplanar).
     
     Returns:
         bool: True if geometry passes the constraint, False otherwise

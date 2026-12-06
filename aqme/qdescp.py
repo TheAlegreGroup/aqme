@@ -1,4 +1,4 @@
-"""
+r"""
 Parameters
 ----------
 
@@ -9,8 +9,9 @@ General
       Working directory
    destination : str, default=None,
       Directory to create the JSON file(s)
-   program : str, default=xtb
-      Program used to create the new descriptors. Current options: 'xtb', 'nmr'
+   program : str, default='xtb'
+      Workflow used to create descriptors. If omitted, QDESCP uses 'xtb'.
+      Current options: 'xtb', 'nmr'. Specify 'nmr' for the NMR workflow.
    nprocs : int, default=None
       Number of xTB jobs run in parallel with 1 proc each (1 proc for reproducibility 
       in the results). Also, nprocs used in CSEARCH
@@ -19,7 +20,7 @@ General
       (i.e., qdescp_atoms=['P']) and SMART patterns (i.e., qdescp_atoms=['C=O']) 
    robert : bool, default=True
       Creates a database ready to use in an AQME-ROBERT machine learning workflow,
-      combining the input CSV with SMILES/code_name and the calculated xTB/DBSTEP descriptors
+      combining the input CSV with SMILES/code_name and the calculated xTB/MORFEUS descriptors
 
 xTB and MORFEUS descriptors
 +++++++++++++++++++++++++++
@@ -44,21 +45,20 @@ xTB and MORFEUS descriptors
       molecular descriptors
    geom_opt : bool, default=True
       Performs an initial xTB geometry optimization before calculating descriptors
-   method : str, default=xtb
-      Backend used for the geometry optimization. If omitted, QDESCP uses the
-      default xTB/tblite backend. Accepted values match the CMIN backend options
-   vbur_radius : float, default=3.5
-      Adjusts the radius in the buried volume calculations of MORFEUS
+   vbur_radius : float or str, default='auto'
+      Radius for the buried volume calculations of MORFEUS. 'auto' uses the
+      MORFEUS default; a numeric value sets the radius explicitly.
 
 NMR simulation
 ++++++++++++++
 
    files : list of str, default=''
-      Filenames of LOG files to retrieve NMR shifts from Gaussian calculations 
-      (\*.log can be used to include all the log files in the working directory)
+      Filenames of conformer JSON files containing Gaussian NMR data
+      (\*_conf_*.json can select the conformers in the working directory).
+      Gaussian LOG files are not accepted directly by the NMR workflow.
    boltz : bool, default=True
       Calculation of Boltzmann averaged NMR shifts
-   nmr_atoms : list of str, default=[6, 1]
+   nmr_atoms : list of int, default=[6, 1]
       List containing the atom types (as atomic numbers) to consider. For 
       example, if the user wants to retrieve NMR shifts from C and H atoms 
       nmr_atoms=[6, 1]
@@ -70,10 +70,10 @@ NMR simulation
    nmr_intercept : list of float, default=[181.7815, 31.8723]
       List containing the intercept to apply for the raw NMR shifts calculated 
       with Gaussian. An intercept needs to be provided for each atom type in the
-      analysis (i.e., for C and H atoms, the nmr_intercept=[-1.0537, -1.0784]). 
+      analysis (i.e., for C and H atoms, the nmr_intercept=[181.7815, 31.8723]).
       These values can be adjusted using the CHESHIRE repository.
    nmr_experim : str, default=None
-      Filename of a CSV containing the experimental NMR shifts. Two columnds are
+      Filename of a CSV containing the experimental NMR shifts. Two columns are
       needed: A) 'atom_idx' should contain the indexes of the atoms to study as 
       seen in GaussView or other molecular visualizers (i.e., the first atom of 
       the coordinates has index 1); B) 'experimental_ppm' should contain the 
@@ -408,7 +408,7 @@ class qdescp:
             **kwargs: Keyword arguments for configuration including:
             - w_dir_main (str): Working directory path
             - destination (str): Output directory path  
-            - program (str): Program to use ('xtb' or 'nmr')
+            - program (str): Workflow to use ('xtb' by default, or 'nmr')
             - nprocs (int): Number of parallel processes
             - qdescp_atoms (list): Atoms/groups for atomic property calculation
             - robert (bool): Create ROBERT-compatible database
@@ -914,8 +914,8 @@ class qdescp:
         Args:
             destination (Path): Output directory path
             qdescp_files (list): List of input files (expecting single CSV)
-            destination_csearch (Path, optional): CSEARCH folder (by default,
-                CSEARCH next to the QDESCP folder)
+            destination_csearch (Path, optional): CSEARCH folder; defaults to
+            CSEARCH next to the QDESCP folder.
             
         Returns:
             list: Paths to generated conformer files

@@ -1,4 +1,4 @@
-"""
+r"""
 Parameters
 ----------
 
@@ -6,11 +6,13 @@ General
 +++++++
 
    files : str or list of str, default=None
-     Input files. Formats accepted: SDF. Also, lists can be used
+     Input files. Formats accepted: SDF and XYZ (converted with Open Babel).
+     Lists can also be used
      (i.e. [FILE1.sdf, FILE2.sdf] or \*.sdf).
    program : str, default=xtb
      FAMEX backend used for geometry optimization. xTB uses the tblite backend.
-     Current options: 'xtb', 'aimnet2', 'mace', 'orb', 'so3lr', 'uma'
+     Current options: 'xtb', 'tblite', 'aimnet2', 'mace', 'orb', 'so3lr', 'uma'.
+     The 'xtb' and 'tblite' options use GFN2-xTB.
    w_dir_main : str, default=os.getcwd()
      Working directory
    destination : str, default=None
@@ -23,7 +25,7 @@ General
    mult : int, default=None
      Multiplicity for FAMEX calculations. If not set, read from SDF 'Mult'
      property; if missing, defaults to 1.
-   ewin_cmin : float, default=5.0
+   ewin_cmin : float, default=50.0
      Energy window in kcal/mol to discard conformers after optimization.
    initial_energy_threshold : float, default=0.0001
      Energy difference in kcal/mol between unique conformers (first filter).
@@ -73,6 +75,7 @@ import shutil
 import tempfile
 import subprocess
 import multiprocessing
+from importlib import import_module
 import numpy as np
 from pathlib import Path
 import concurrent.futures
@@ -86,7 +89,6 @@ from aqme.utils import (
     load_variables,
     mol_from_sdf_or_mol_or_mol2,
     add_prefix_suffix,
-    check_dependencies,
     read_xyz_charge_mult,
     set_destination,
     famex_ref,
@@ -96,7 +98,40 @@ from aqme.csearch.utils import _translate_constraint_indices
 from aqme.filter import conformer_filters, cluster_conformers
 
 SUPPORTED_FAMEX_BACKENDS = {"xtb", "tblite", "aimnet2", "mace", "orb", "so3lr", "uma"}
+# Import the calculator interfaces too, so missing native libraries and
+# transitive dependencies are caught before any conformers are submitted.
+FAMEX_BACKEND_IMPORTS = {
+    "tblite": ("tblite.ase",),
+    "aimnet2": ("torch",),
+    "mace": ("torch", "mace.calculators"),
+    "orb": (
+        "torch",
+        "orb_models.forcefield.pretrained",
+        "orb_models.forcefield.inference.calculator",
+    ),
+    "so3lr": ("so3lr",),
+    "uma": ("torch", "fairchem.core"),
+}
 EV_TO_KCAL = 23.0609  # 1 eV = 23.0609 kcal/mol
+
+
+class CMINDependencyError(ImportError):
+    """A backend dependency failed while starting an optimization."""
+
+
+def _is_backend_dependency_error(exc):
+    """Recognize dependency errors even when FAMEX wraps the ImportError."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        message = str(exc).lower()
+        if isinstance(exc, ImportError) or any(
+            marker in message
+            for marker in ("missing required dependencies", "missing dependency")
+        ):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
 
 
 @functools.lru_cache(maxsize=1)
@@ -183,9 +218,9 @@ def _run_famex_worker(mol, conf_name, charge, mult, constraints, program, target
     -------
     tuple : (mol, energy_kcal, success, log_message)
     """
-    import famex
-
     try:
+        import famex
+
         ase_atoms = _build_ase_atoms(mol, charge, mult)
 
         explorer = famex.Explorer(
@@ -220,6 +255,10 @@ def _run_famex_worker(mol, conf_name, charge, mult, constraints, program, target
         return mol, energy_kcal, True, message
 
     except Exception as exc:
+        # FAMEX versions can wrap missing dependencies in RuntimeError or
+        # ValueError. Preserve those failures across process boundaries too.
+        if _is_backend_dependency_error(exc):
+            raise CMINDependencyError(str(exc)) from exc
         message = f"\nx  FAMEX optimisation failed for {conf_name}: {exc}"
         return mol, 0.0, False, message
 
@@ -247,7 +286,6 @@ class cmin:
         start_time = time.time()
 
         self.args = load_variables(kwargs, "cmin")
-        # check_dependencies(self)
         self._validate_target()
 
         # Validate backend choice
@@ -319,6 +357,71 @@ class cmin:
             )
             self.args.log.finalize()
             sys.exit()
+
+        self._validate_backend_dependencies()
+
+    def _validate_backend_dependencies(self):
+        """Stop once on unavailable backend dependencies, before starting jobs."""
+        backend = self.args.program
+        try:
+            import_module("ase")
+            for module in FAMEX_BACKEND_IMPORTS[backend]:
+                import_module(module)
+        except Exception as exc:
+            self._abort_backend_dependency_error(exc)
+
+    def _abort_backend_dependency_error(self, exc):
+        """Report import-time or lazy backend dependency failures and stop."""
+        backend = normalize_cmin_backend(self.args).program
+        # These are installation hints, not required version checks.
+        # Versions for MACE and torch were checked on PyPI on 2026-12-06.
+        install_commands = {
+            "tblite": (
+                "conda install -c conda-forge tblite-python=0.8.0"
+                if sys.platform == "win32" else "pip install tblite==0.8.0"
+            ),
+            "aimnet2": "pip install torch==2.15.0",
+            "mace": "pip install torch==2.15.0\n   pip install mace-torch==0.3.17",
+            "orb": 'pip install torch==2.15.0\n   pip install "orb-models>=0.7.0"',
+            "so3lr": "pip install git+https://github.com/general-molecular-simulations/so3lr.git",
+            "uma": 'pip install torch==2.15.0\n   pip install "fairchem-core>=2.25.0"',
+        }
+        commands = (
+            "pip install ase"
+            if getattr(exc, "name", None) == "ase"
+            else install_commands[backend]
+        )
+        message = (
+            f"\nx  Required dependencies for CMIN backend '{backend}' are missing "
+            f"or could not be loaded. Install them in the AQME environment with:\n   {commands}"
+        )
+        if backend == "tblite" and sys.platform == "win32":
+            message += (
+                "\n   TBLITE has no prebuilt Windows wheels on PyPI. "
+                "Use the conda-forge Python package to avoid compiling it from source."
+            )
+        if backend == "orb":
+            message += "\n   ORB requires Python 3.12 or newer."
+        # FAMEX can include its own pip suggestion in a lazy-loading error.
+        # Replace it too, including when the user selected the xtb alias.
+        detail = str(exc).replace("\u274c", "x  ")
+        if backend == "tblite" and sys.platform == "win32":
+            detail = re.sub(
+                r"pip install tblite(?:==[^\s'\";,)]+)?",
+                install_commands[backend],
+                detail,
+            )
+        self.args.log.write(f"{message}\n   Error: {detail}")
+        for name in ("sdwriterall", "sdwriter"):
+            writer = getattr(self, name, None)
+            if writer is not None:
+                writer.close()
+        self.args.log.finalize()
+        if getattr(self, "_xyz_temp_dir", None):
+            shutil.rmtree(self._xyz_temp_dir, ignore_errors=True)
+        if getattr(self.args, "initial_dir", None):
+            os.chdir(self.args.initial_dir)
+        sys.exit(1)
 
     def _validate_target(self):
         """Validate and normalize the requested FAMEX optimization target."""
@@ -746,6 +849,8 @@ class cmin:
             }
 
         except Exception as exc:
+            if _is_backend_dependency_error(exc):
+                self._abort_backend_dependency_error(exc)
             self.args.log.write(
                 f"\nx  FAMEX frequency calculation failed for {conf_label}: {exc}"
             )
@@ -852,6 +957,18 @@ class cmin:
         self._log_famex_citation()
         constraints = self._build_famex_constraints(tasks[0][0])
 
+        # Some backends import dependencies only when creating or running the
+        # calculator. Finish the first job before launching the rest, so those
+        # failures produce one installation message instead of a failed batch.
+        try:
+            mol, energy, ok = self._optimize_with_famex(*tasks[0], constraints)
+        except ImportError as exc:
+            self._abort_backend_dependency_error(exc)
+        if ok:
+            outmols.append(PropertyMol(mol))
+            cenergy.append(energy)
+        tasks = tasks[1:]
+
         # tblite is not thread-safe within a single process (hence
         # _tblite_lock, which fully serialises the ThreadPoolExecutor below).
         # Separate OS processes don't share that state, so real parallelism
@@ -906,6 +1023,10 @@ class cmin:
                             pmol = PropertyMol(mol)
                             outmols.append(pmol)
                             cenergy.append(energy)
+                except ImportError as exc:
+                    for pending in futures_list:
+                        pending.cancel()
+                    self._abort_backend_dependency_error(exc)
                 except Exception as exc:
                     self.args.log.write(f"\nx  A parallel worker crashed: {exc}")
 

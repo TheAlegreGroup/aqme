@@ -16,7 +16,7 @@ from cclib.parser.utils import convertor
 import shutil
 from pathlib import Path
 from aqme.qdescp import qdescp
-from aqme.utils import load_sdf
+from aqme.utils import load_sdf, xtb_version
 from aqme.qdescp_utils import (
     read_json,
     get_descriptors,
@@ -870,7 +870,7 @@ def test_qdescp_csv(
 
     version_print = False
     for line in data:
-        if 'xTB version used: 6.7.1' in line:
+        if f'xTB version used: {xtb_version}' in line:
             version_print = True
     assert version_print
 

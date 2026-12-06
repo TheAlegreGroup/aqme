@@ -285,7 +285,7 @@ def full_check(w_dir_main=os.getcwd(), destination_fullcheck="", files="*.json",
     destination_fullcheck : str
         Destination folder for the fullcheck report file
     files : str or list
-        JSON file pattern (e.g., '*.json') or list of file paths
+        JSON file pattern (e.g., ``*.json``) or list of file paths
     log : aqme.utils.Logger, optional
         Logger for output. If None, creates default logger.
     """

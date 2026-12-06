@@ -9,9 +9,15 @@ and atom-centered descriptors from either SMILES strings or three-dimensional st
 In the current implementation, descriptor generation is performed through MORFEUS, which 
 acts as a unified interface to obtain electronic and steric descriptors.
 
-Electronic descriptors are extracted from xTB calculations, preferentially using the PTB 
-method when available and GFN2-xTB for descriptors not supported at the PTB level. In parallel, 
-steric descriptors are computed directly from the GFN2-xTB-optimized geometries.
+QDESCP uses ``program='xtb'`` by default. Omit ``program`` in Python calls or
+``--program`` on the command line for descriptor generation. The separate NMR
+workflow requires ``program='nmr'`` or ``--program nmr``.
+
+Electronic descriptors combine PTB and GFN2-xTB calculations through MORFEUS.
+PTB supplies properties such as orbital energies and partial charges, while
+GFN2-xTB supplies additional electronic and reactivity descriptors. With the
+default ``geom_opt=True``, geometries are first optimized with GFN2-xTB through
+FAMEX/TBLITE. Steric descriptors use the resulting geometries.
 
 The overall workflow is summarized in this figure:
 
@@ -87,7 +93,7 @@ Descriptor Table
 
 The final descriptor set combines 21 molecular descriptors and 18 atomic descriptors, including:
 
-* xTB-based electronic descriptors *(PTB method when available, if not GFN2-xTB)*
+* xTB-based electronic descriptors from PTB and GFN2-xTB calculations
 * MORFEUS steric descriptors
 
 .. list-table::

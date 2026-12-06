@@ -3,7 +3,7 @@ Parameters
 ----------
 
 General
-++++++
++++++++
 
    input : str, default=''
       (If smi is None) Optionally, file containing the SMILES strings and
@@ -12,8 +12,8 @@ General
       For .csv files (i.e. FILENAME.csv), two columns are required,
       'code_name' with the names and 'SMILES' for the SMILES string
    program : str, default='rdkit'
-      Program required in the conformational sampling.
-      Current options: 'rdkit', 'crest'
+      Program used for conformational sampling. If omitted, CSEARCH uses RDKit.
+      Current options: 'rdkit', 'crest'. Specify 'crest' to select CREST.
    smi : str, default=None
       Optionally, define a SMILES string as input
    name : str, default=None
@@ -98,7 +98,7 @@ General RDKit-based
       molecules with C-Pd-C atoms at 180 degrees: ['[C][Pd][C]',180]. Multiple rules
       can be used at the same time (['C[Pd]C',180,'C[Pd]N',90]).
       Special rules (--geom ['RULE_NAME']):
-         1. ['Ir_squareplanar']
+      ['Ir_squareplanar'] for supported iridium complexes.
    bond_thres : float, default=0.2
       Threshold used to discard bonds in the geom option (+-0.2 A) 
    angle_thres : float, default=30
@@ -123,8 +123,8 @@ Only organometallic molecules
       This option is useful to avoid repetition when the complex has two identical
       ligands (i.e. two Cl substituents).
 
-CREST and RDKit(only constraints)
-++++++++++
+CREST and RDKit (only constraints)
+++++++++++++++++++++++++++++++++++++++++
 
    nprocs : int, default=8
       Number of processors used in CREST optimizations
@@ -1983,11 +1983,8 @@ class csearch:
             metal_sym (list): Metal atom symbols
             
         Returns:
-            tuple: (
-                outmols: List of passing molecule objects,
-                passing_cids: List of passing conformer IDs,
-                cenergy: List of conformer energies
-            )
+            tuple: Molecule objects, conformer IDs and energies for the
+            conformers that pass filtering.
         """
         cenergy, outmols, passing_cids = [], [], []
         

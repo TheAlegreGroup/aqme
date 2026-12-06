@@ -16,15 +16,42 @@ Full documentation with installation instructions, technical details and example
 Don't miss out the latest hands-on tutorials from our [YouTube channel](https://www.youtube.com/channel/UCHRqI8N61bYxWV9BjbUI4Xw)!  
 
 ## Recommended installation
-1. (Only once) Create new conda environment: `conda create -n aqme python=3.12`  
-2. Activate conda environment: `conda activate aqme`  
-3. Install AQME using pip: `pip install aqme`  
-4. Install Open Babel: `conda install -y -c conda-forge openbabel=3.1.1`  
+
+1. Download [env_aqme.yaml](environment/env_aqme.yaml) using GitHub's **Download raw file** button.
+2. Open an Anaconda Prompt (Windows) or a terminal (macOS/Linux) and navigate to the folder where you saved the file.
+3. Create and activate the environment:
+
+   ```bash
+   conda env create -f env_aqme.yaml
+   conda activate aqme
+   ```
+
+4. Check the installation:
+
+   ```bash
+   python -m aqme -h
+   obabel -V
+   xtb --version
+   ```
+
+The YAML file installs Python 3.14, the latest published AQME release, Open Babel, xTB 6.8.0, and TBLITE with its Python bindings. Conda installs the required Fortran runtime libraries automatically; the old `libgfortran=14.2.0` workaround is unnecessary for xTB 6.8.0. The file uses conda-forge with `nodefaults` to prevent mixing incompatible conda runtime libraries, including those used by Open Babel. CMIN also requires `python -m pip install famex`.
+
+CSEARCH uses RDKit by default: omit `--program` on the command line or `program` in Python calls. To use CREST, specify `--program crest` or `program='crest'`.
+
+QDESCP uses `xtb` by default, so `--program xtb` or `program='xtb'` can also be omitted. For the NMR workflow, explicitly select `--program nmr` or `program='nmr'`.
+
+For CMIN refinement, `--program xtb` uses GFN2-xTB through TBLITE. The supported backends are `xtb`, `tblite`, `aimnet2`, `mace`, `orb`, `so3lr`, and `uma`; inputs can be SDF or XYZ files.
+
+If you cloned this repository, create the environment from its root with `conda env create -f environment/env_aqme.yaml`. To use the checked-out source after activating it, run `python -m pip install -e .` from the repository root.
+
+For additional conda dependencies, use `conda install --override-channels -c conda-forge PACKAGE`. Optional CMIN machine-learning backends and CREST are described in the [installation documentation](https://aqme.readthedocs.io/en/latest/Quickstart/setup.html).
 
 * Inexperienced users should visit the *Users with no Python experience* section in our [Read the Docs](https://aqme.readthedocs.io).
 
 ## Update the program
-1. Update to the latest version: `pip install aqme --upgrade`  
+
+1. Activate the environment: `conda activate aqme`.
+2. Update to the latest published release: `python -m pip install --upgrade aqme`.
 
 ## Developers and help desk
 List of main developers and contact emails:  
@@ -51,7 +78,7 @@ Dalmau, D; Jacot-Descombes, L.; Kalikadien, A.; Manzanilla, B.; Pidko, E. A.; Jo
 Additionally, please include the corresponding references for the following programs:  
   * If you used CSEARCH with RDKit methods or from SMILES: [RDKit](https://www.rdkit.org)  
   * If you used CSEARCH with CREST methods: [CREST](https://crest-lab.github.io/crest-docs)  
-  * If you used CMIN with xTB: [xTB](https://xtb-docs.readthedocs.io/en/latest/contents.html)  
-  * If you used CMIN with ANI: [ANI](https://github.com/isayev/ASE_ANI)  
+  * If you used CMIN: [FAMEX](https://github.com/rlaplaza-lab/famex) and the selected backend/model
+  * If you used CMIN with `xtb` or `tblite`: [xTB](https://xtb-docs.readthedocs.io/en/latest/contents.html) and [TBLITE](https://tblite.readthedocs.io/)
   * If you used QCORR: [cclib](https://cclib.github.io/)  
   * If you used QDESCP with xTB: [xTB](https://xtb-docs.readthedocs.io/en/latest/contents.html)

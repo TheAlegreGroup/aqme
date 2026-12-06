@@ -1,0 +1,20 @@
+# AQME environment. From the repository root, run:
+# conda env create -f environment/env_aqme.yaml
+name: aqme
+channels:
+  - conda-forge
+  - nodefaults
+
+dependencies:
+  - python=3.14
+  - openbabel=3.2.1
+  # Install xTB and TBLITE with the matching Fortran runtimes from conda-forge.
+  - xtb=6.8.0
+  - tblite=0.8.0
+  # Install the Python bindings and native TBLITE libraries together,
+  # including prebuilt Windows packages for the default CMIN backend.
+  - tblite-python=0.8.0
+  - pip
+  - pip:
+      # Install the latest published AQME release.
+      - aqme

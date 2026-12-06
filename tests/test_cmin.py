@@ -15,7 +15,7 @@ import pytest
 import rdkit
 import shutil
 
-from aqme.cmin import cmin
+from aqme.cmin import cmin, normalize_cmin_backend
 
 # Mapeo de rutas relativas a la ubicación del archivo del test
 tests_dir = os.path.dirname(os.path.abspath(__file__))
@@ -110,6 +110,8 @@ def _make_fake_famex(monkeypatch, explorer_calls):
     monkeypatch.setitem(sys.modules, "famex", fake_famex)
     monkeypatch.setitem(sys.modules, "famex.analysis", fake_analysis)
     monkeypatch.setitem(sys.modules, "famex.analysis.frequency", fake_frequency)
+    # Backend imports are tested separately; these tests use fake calculators.
+    monkeypatch.setattr(cmin, "_validate_backend_dependencies", lambda self: None)
     return fake_famex
 
 
@@ -133,6 +135,206 @@ def _fake_frequency_result(conf_label, symbols):
             }
         ],
     }
+
+
+@pytest.mark.parametrize("nprocs", [1, 4])
+@pytest.mark.parametrize(
+    "program, missing_module, commands",
+    [
+        ("mace", "torch", ["pip install torch==2.15.0", "pip install mace-torch==0.3.17"]),
+        ("mace", "mace.calculators", ["pip install torch==2.15.0", "pip install mace-torch==0.3.17"]),
+        ("xtb", "tblite.ase", ["tblite"]),
+        ("tblite", "tblite.ase", ["tblite"]),
+        ("aimnet2", "torch", ["pip install torch==2.15.0"]),
+        ("orb", "orb_models.forcefield.pretrained", ["orb-models>=0.7.0"]),
+        ("orb", "orb_models.forcefield.inference.calculator", ["orb-models>=0.7.0"]),
+        ("so3lr", "so3lr", ["https://github.com/general-molecular-simulations/so3lr.git"]),
+        ("uma", "fairchem.core", ["fairchem-core>=2.25.0"]),
+        ("mace", "ase", ["pip install ase"]),
+    ],
+)
+def test_cmin_missing_dependencies_stop_before_any_conformers(
+    tmp_path, monkeypatch, capsys, nprocs, program, missing_module, commands
+):
+    monkeypatch.chdir(tmp_path)
+    # Reproduce a batch with 25 conformers in each of two input files.
+    source = _repo_path("tests", "cmin_methods", "pentane_rdkit_methods_1conf.sdf")
+    for name in ("first", "second"):
+        (tmp_path / f"{name}.sdf").write_text(source.read_text() * 25)
+    monkeypatch.setitem(sys.modules, "famex", types.ModuleType("famex"))
+    imports = []
+
+    def fake_import(module):
+        imports.append(module)
+        if module == missing_module:
+            raise ModuleNotFoundError(f"No module named '{module}'", name=module)
+        return types.ModuleType(module)
+
+    def unexpected_work(*args, **kwargs):
+        pytest.fail("CMIN started work before validating dependencies")
+
+    monkeypatch.setattr("aqme.cmin.import_module", fake_import)
+    monkeypatch.setattr(cmin, "_prepare_xyz_inputs", unexpected_work)
+    monkeypatch.setattr(cmin, "_setup_output_directories", unexpected_work)
+    monkeypatch.setattr(cmin, "_optimize_with_famex", unexpected_work)
+
+    with pytest.raises(SystemExit) as exc:
+        cmin(program=program, files=str(tmp_path / "*.sdf"), nprocs=nprocs)
+
+    assert exc.value.code == 1
+    output = capsys.readouterr().out
+    log = (tmp_path / "CMIN_data.dat").read_text()
+    for text in (output, log):
+        assert text.count("x  Required dependencies for CMIN backend") == 1
+        assert "FAMEX optimisation" not in text
+        assert "\u274c" not in text
+        for command in commands:
+            assert command in text
+    assert imports.count(missing_module) == 1
+    assert not (tmp_path / "CMIN").exists()
+
+
+@pytest.mark.parametrize(
+    "platform, command",
+    [
+        ("win32", "conda install -c conda-forge tblite-python=0.8.0"),
+        ("linux", "pip install tblite==0.8.0"),
+        ("darwin", "pip install tblite==0.8.0"),
+    ],
+)
+@pytest.mark.parametrize("program", ["xtb", "tblite"])
+@pytest.mark.parametrize("error_type", [ModuleNotFoundError, ImportError, OSError])
+def test_cmin_tblite_installation_guidance(monkeypatch, platform, command, error_type, program):
+    messages = []
+    finalized = []
+    instance = cmin.__new__(cmin)
+    instance.args = types.SimpleNamespace(
+        program=program,
+        log=types.SimpleNamespace(write=messages.append, finalize=lambda: finalized.append(True)),
+    )
+
+    def fake_import(module):
+        if module == "tblite.ase":
+            raise error_type("TBLITE native library could not be loaded")
+        return types.ModuleType(module)
+
+    monkeypatch.setattr("aqme.cmin.import_module", fake_import)
+    monkeypatch.setattr(sys, "platform", platform)
+    normalize_cmin_backend(instance.args)
+    with pytest.raises(SystemExit):
+        instance._validate_backend_dependencies()
+
+    assert len(messages) == 1
+    assert finalized == [True]
+    assert command in messages[0]
+    if platform == "win32":
+        assert "no prebuilt Windows wheels" in messages[0]
+        assert "pip install tblite" not in messages[0]
+
+
+@pytest.mark.parametrize("program", ["xtb", "tblite"])
+@pytest.mark.parametrize("nprocs", [1, 4])
+@pytest.mark.parametrize("failure_stage", ["init", "run"])
+@pytest.mark.parametrize("error_kind", ["import", "runtime", "value", "chained"])
+def test_cmin_lazy_tblite_dependency_error_stops_batch(
+    tmp_path, monkeypatch, capsys, program, nprocs, failure_stage, error_kind
+):
+    monkeypatch.chdir(tmp_path)
+    source = _repo_path("tests", "cmin_methods", "pentane_rdkit_methods_1conf.sdf")
+    for name in ("first", "second"):
+        (tmp_path / f"{name}.sdf").write_text(source.read_text() * 25)
+    fake_famex = _make_fake_famex(monkeypatch, [])
+    calls = []
+
+    def fail_dependency():
+        # Match the user's FAMEX diagnostic, including its embedded pip hint.
+        message = (
+            "Failed to load tblite model 'GFN2-xTB': missing required dependencies. "
+            "Error: TBLite is required for TBLite backend. Install with: pip install tblite"
+        )
+        if error_kind == "chained":
+            try:
+                raise ImportError("TBLite is not available")
+            except ImportError as exc:
+                raise RuntimeError("Backend initialization failed") from exc
+        error_type = {"import": ImportError, "runtime": RuntimeError, "value": ValueError}[error_kind]
+        raise error_type(message)
+
+    class MissingTbliteExplorer:
+        def __init__(self, **kwargs):
+            calls.append(kwargs["backend"])
+            if failure_stage == "init":
+                fail_dependency()
+
+        def run(self, **kwargs):
+            fail_dependency()
+
+    fake_famex.Explorer = MissingTbliteExplorer
+    monkeypatch.setattr("aqme.cmin._build_ase_atoms", lambda mol, charge, mult: _FakeAtoms(mol))
+    instances = []
+
+    def remember_instance(self):
+        instances.append(self)
+
+    monkeypatch.setattr(cmin, "_log_famex_citation", remember_instance)
+    with pytest.raises(SystemExit) as exc:
+        cmin(program=program, files=str(tmp_path / "*.sdf"), nprocs=nprocs)
+
+    assert exc.value.code == 1
+    assert calls == ["tblite"]
+    output = capsys.readouterr().out
+    log = (tmp_path / "CMIN_data.dat").read_text()
+    for text in (output, log):
+        assert text.count("x  Required dependencies for CMIN backend") == 1
+        assert text.count("FAMEX optimisation [tblite]") == 1
+        assert "FAMEX optimisation failed" not in text
+        assert "No conformers were successfully optimised" not in text
+        assert "Time CMIN:" not in text
+        assert "\u274c" not in text
+        if sys.platform == "win32":
+            assert "conda install -c conda-forge tblite-python=0.8.0" in text
+            assert "pip install tblite" not in text
+    assert instances[0].args.log.log.closed
+    assert os.getcwd() == str(tmp_path)
+    # Writers were closed, including on Windows, so partial outputs can be removed.
+    for sdf in (tmp_path / "CMIN").rglob("*.sdf"):
+        sdf.unlink()
+
+
+def test_cmin_geometry_failure_still_processes_remaining_conformers(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    source = _repo_path("tests", "cmin_methods", "pentane_rdkit_methods_1conf.sdf")
+    sdf_path = tmp_path / "pentane.sdf"
+    sdf_path.write_text(source.read_text() * 2)
+    calls = []
+    fake_famex = _make_fake_famex(monkeypatch, calls)
+    original_run = fake_famex.Explorer.run
+
+    def fail_first_run(self, **kwargs):
+        if len(calls) == 1:
+            raise RuntimeError("Geometry did not converge")
+        return original_run(self, **kwargs)
+
+    monkeypatch.setattr(fake_famex.Explorer, "run", fail_first_run)
+    monkeypatch.setattr("aqme.cmin._build_ase_atoms", lambda mol, charge, mult: _FakeAtoms(mol))
+    monkeypatch.setattr("aqme.cmin.conformer_filters", lambda self, ids, energies, mols: ids)
+    cmin(program="tblite", files=str(sdf_path), nprocs=1)
+
+    assert len(calls) == 2
+    assert len(rdkit.Chem.SDMolSupplier(str(tmp_path / "CMIN" / "pentane.sdf"))) == 1
+
+
+def test_cmin_tblite_does_not_require_ml_dependencies(monkeypatch):
+    instance = cmin.__new__(cmin)
+    instance.args = types.SimpleNamespace(program="tblite")
+
+    def fake_import(module):
+        if module not in {"ase", "tblite.ase"}:
+            raise ModuleNotFoundError(f"No module named '{module}'", name=module)
+        return types.ModuleType(module)
+
+    monkeypatch.setattr("aqme.cmin.import_module", fake_import)
+    instance._validate_backend_dependencies()
 
 
 # tests for invalid input handling

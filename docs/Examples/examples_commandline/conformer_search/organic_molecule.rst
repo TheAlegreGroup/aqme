@@ -24,11 +24,11 @@ Conformer Generation
 
 .. code :: shell
 
-    python -m aqme --csearch --smi "COC1=CC2=C(C=CN=C2C=C1)[C@H]([C@@H]3C[C@@H]4CCN3C[C@@H]4C=C)O" --destination quinine_folder --name quinine --program rdkit
+    python -m aqme --csearch --smi "COC1=CC2=C(C=CN=C2C=C1)[C@H]([C@@H]3C[C@@H]4CCN3C[C@@H]4C=C)O" --destination quinine_folder --name quinine
 
-Here we are specifying that we want to use rdkit for the conformer generation 
-when we specify program='rdkit' and we are specifying the base name of the output 
-files to be 'quinine'. 
+CSEARCH uses RDKit by default, so ``--program rdkit`` can be omitted. The base
+name of the output files is set to 'quinine'. To use CREST instead, specify
+``--program crest``.
 
 At this point we will have a new folder already created named 'quinine_folder' 
 that contains a file named quinine_rdkit.sdf that contains all the conformers
@@ -38,15 +38,17 @@ Minimizing the conformations
 ----------------------------
 
 Back to our conformers generated using rdkit we might be interested in running 
-an energy minization using XTB or ANI. To do so we will need the CMIN module. 
+an energy minimization using GFN2-xTB through TBLITE. CMIN uses FAMEX for this
+step; install it with ``python -m pip install famex`` if needed.
 
 .. code:: shell
 
-   python -m aqme --cmin --files "quinine_folder/*.sdf" --program ani --destination quinine_ani
+   python -m aqme --cmin --files "quinine_folder/*.sdf" --program xtb --destination quinine_xtb
 
 Here 'destination' is the folder where the new optimized geometries will be 
 generated, 'files' is a list of files that we want to minimize and 'program'
-is specifying that we want to run the minimizations using 'ani'. 
+selects the ``xtb`` backend, which maps to TBLITE. The optimized conformers are
+saved in ``quinine_xtb/quinine_rdkit.sdf``.
 
 .. warning:: 
 
@@ -77,7 +79,7 @@ with the following code:
 
 .. code:: shell
 
-   python -m aqme --csearch --input ML_test.csv --program rdkit --destination quinine_folder
+   python -m aqme --csearch --input ML_test.csv --destination quinine_folder
 
 
 Using csv files allows specifying multiple molecules by their SMILES string in a
@@ -103,5 +105,5 @@ different folder we can simply change the destination:
 
 .. code:: shell
 
-   python -m aqme --csearch --input ML_test.csv --program rdkit --destination alkanes_folder
+   python -m aqme --csearch --input ML_test.csv --destination alkanes_folder
 

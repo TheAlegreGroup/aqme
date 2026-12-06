@@ -31,7 +31,7 @@ time_run = time.strftime("%Y/%m/%d %H:%M:%S", time.localtime())
 aqme_ref = f"AQME v {aqme_version}, Alegre-Requena, J. V.; Sowndarya, S.; Perez-Soto, R.; Alturaifi, T.; Paton, R. AQME: Automated Quantum Mechanical Environments for Researchers and Educators. Wiley Interdiscip. Rev. Comput. Mol. Sci. 2023, 13, e1663 (DOI: 10.1002/wcms.1663)."
 qdescp_ref = "Dalmau, D; Jacot-Descombes, L.; Kalikadien, A.; Manzanilla, B.; Pidko, E. A.; Jorner, K.; Sigman, M. S.; Alegre-Requena, J. V. Cost-Effective Quantum-Mechanical Workflows for Molecular Machine Learning. ACS Catal. 2026, 16, 12565-12574. (DOI: 10.1021/acscatal.6c02583)"
 famex_ref = "FAMEX Development Team, FAMEX: Fast Mechanistic Explorer (2026). Available at https://github.com/rlaplaza-lab/famex"
-xtb_version = '6.7.1'
+xtb_version = '6.8.0'
 crest_version = '2.12'
 
 RDLogger.DisableLog("rdApp.*")
@@ -1538,7 +1538,7 @@ def _check_xtb_crest(self):
     except FileNotFoundError:
         self.args.log.write(
             f"x  xTB is not installed! You can install the program with "
-            f"'conda install -y -c conda-forge xtb={xtb_version}'"
+            f"'conda install -y --override-channels -c conda-forge xtb={xtb_version}'"
         )
         self.args.log.finalize()
         sys.exit()
@@ -1546,7 +1546,7 @@ def _check_xtb_crest(self):
     # Check xTB version
     _ = check_version(
         self, 'xTB', 'xtb version', xtb_version, 3,
-        f'conda install -y -c conda-forge xtb={xtb_version}'
+        f'conda install -y --override-channels -c conda-forge xtb={xtb_version}'
     )
     
     # Check CREST if needed
@@ -1710,8 +1710,8 @@ def blocking_wrapper(func, *args, **kwargs):
     
     Args:
         func (callable): Function to execute
-        *args: Positional arguments for func
-        **kwargs: Keyword arguments for func
+        args: Positional arguments for func
+        kwargs: Keyword arguments for func
     
     Returns:
         Return value from func (after waiting for any Popen objects)

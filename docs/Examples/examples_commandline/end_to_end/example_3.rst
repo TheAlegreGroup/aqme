@@ -38,14 +38,16 @@ Step 1: Run CSEARCH (RDKit) on the CSV
 
 .. code:: shell
 
-   python -m aqme --csearch --program rdkit --input solubility.csv --ewin_csearch 1
+   python -m aqme --csearch --input solubility.csv --ewin_csearch 1
 
 Step 2 : Run xTB calculations using QDESCP
 ------------------------------------------
 
+QDESCP uses ``xtb`` by default, so ``--program xtb`` is optional.
+
 .. code:: shell
 
-   python -m aqme --qdescp --files "CSEARCH/*.sdf" --program xtb
+   python -m aqme --qdescp --files "CSEARCH/*.sdf"
 
 
 Step 3 : Create the CSV file with descriptors for the GNN model
@@ -61,7 +63,7 @@ Here we include the python commands to do the step.
 
    import pandas as pd 
 
-   data =  pd.read_csv(file)
+   data = pd.read_csv('solubility.csv')
    code_to_filepath = 'QDESCP/boltz/{}_rdkit_boltz.json'.format
    data['xtbjson'] = data['code_name'].apply(code_to_filepath)
    data.to_csv('solubility_xtb.csv',index=False)
