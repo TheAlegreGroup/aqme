@@ -572,6 +572,13 @@ class qdescp:
 
         self.args.invalid_calcs = [] # keep track of unvalid calcs
         self._descriptor_sdf_by_source = {}
+        self._conformer_owner_by_source = {
+            str(Path(file).resolve()): self._get_molecule_name(file)
+            for file in qdescp_files
+        }
+        self._conformer_results = {
+            name: [] for name in self._conformer_owner_by_source.values()
+        }
         bar = IncrementalBar("\no  Number of finished jobs from QDESCP", max=len(qdescp_files))
 
         # multiprocessing to accelerate and make QDESCP reproducible (since xTB uses 1 processor to be reproducible)
@@ -1203,6 +1210,7 @@ class qdescp:
         """
         self.args.log.write('\no  Running RDKit and collecting molecular properties (for all inputs)')
         all_prefixes_atoms = []
+        averaged_names = set()
         
         for _, file in enumerate(qdescp_files):
             if file in self.args.invalid_calcs:
@@ -1216,6 +1224,8 @@ class qdescp:
             
             # Get molecule name from CSV or file
             name = self._get_molecule_name(file)
+            if name in averaged_names:
+                continue
             
             # Find and process JSON files for each conformer
             json_files = self._find_conformer_jsons(destination, name)
@@ -1224,6 +1234,7 @@ class qdescp:
                     json_files, name, boltz_dir, "xtb", 
                     descp_dict_indiv, smarts_targets, mol, all_prefixes_atoms
                 )
+                averaged_names.add(name)
             
         # Create final CSV files
         _ = self.write_csv_boltz_data(destination)
@@ -1241,14 +1252,15 @@ class qdescp:
             df_qdescp = pd.read_csv(self.args.csv_name)
             file_base = os.path.basename(file)
             
-            for code_name in df_qdescp['code_name'].astype(str).tolist():
-                if file_base.startswith(f"{code_name}_"):
+            code_names = df_qdescp['code_name'].astype(str).tolist()
+            for code_name in sorted(code_names, key=len, reverse=True):
+                if Path(file).stem == code_name or file_base.startswith(f"{code_name}_"):
                     return code_name
                     
         return os.path.basename(file).replace('.sdf', '')
         
     def _find_conformer_jsons(self, destination, name):
-        """Find JSON files for all conformers of a molecule.
+        """Find this run's successful conformer JSON files for a molecule.
         
         Args:
             destination (Path): Directory containing JSON files
@@ -1257,9 +1269,9 @@ class qdescp:
         Returns:
             list: Paths to conformer JSON files
         """
-        return [x for x in glob.glob(f"{destination}/*.json") 
-                if os.path.basename(x).startswith(f"{name}_") 
-                and "_conf_" in os.path.basename(x)]
+        # Never discover results by prefix: similarly named molecules and old
+        # conformers may share that prefix in a reused destination directory.
+        return sorted(getattr(self, '_conformer_results', {}).get(name, []))
 
 
     def get_boltz_props(self, json_files, name, boltz_dir, calc_type, descp_dict_indiv, smarts_targets, mol, all_prefixes_atoms):
@@ -1840,6 +1852,11 @@ class qdescp:
             )
 
         self.cleanup(name_xtb, destination, xtb_passing, xtb_files_props)
+        if xtb_passing:
+            source_key = str(Path(file).resolve())
+            owner = self._conformer_owner_by_source[source_key]
+            result_path = str((Path(destination) / f"{name_xtb}.json").resolve())
+            self._conformer_results[owner].append(result_path)
 
     def _select_descriptor_sdf(self, source_sdf, xtb_files_props):
         """Select the authoritative SDF for atom descriptor assignment.
