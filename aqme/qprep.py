@@ -68,6 +68,7 @@ import glob
 import time
 import json
 import math
+import re
 import pandas as pd
 
 from aqme.utils import (
@@ -533,11 +534,8 @@ class qprep:
         Returns:
             bool: True if PAL directive found
         """
-        pal_list = ['%pal','pal1','pal3','pal3','pal4','pal5','pal6','pal7','pal8']
-        return any(
-            kw.rstrip("\n").lower() in pal_list 
-            for kw in self.args.qm_input.split()
-        )
+        keywords = '\n'.join(line.split('#', 1)[0] for line in self.args.qm_input.splitlines())
+        return re.search(r'%pal\b|\bpal[1-9]\d*\b', keywords, re.IGNORECASE) is not None
 
 
     def get_tail(self, qprep_data):

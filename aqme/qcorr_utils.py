@@ -830,7 +830,6 @@ def _parse_orca_keywords(keywords_line, cclib_data):
     for keyword in keywords_line.split():
         if keyword.lower() in ["optts", 'neb-ts']:
             calc_type = "transition_state"
-            break
         if keyword.lower().startswith('pal') and keyword[3:].isdigit():
             cclib_data["metadata"]["processors"] = keyword[3:]
     cclib_data["metadata"]["ground or transition state"] = calc_type
