@@ -28,6 +28,7 @@ from aqme.utils import (
     read_csv_header,
 )
 from aqme.csearch.crest import nci_ts_mol
+from aqme.atom_indices import integer_index, refresh_atom_map_metadata
 
 
 def _strip_atom_maps_from_smiles(smiles):
@@ -137,8 +138,7 @@ def _set_smiles_metadata_props(mol, metadata):
     mol.SetProp("_AQME_CANONICAL_SMILES", str(metadata["canonical_smiles"]))
     mol.SetProp("_AQME_ORIGINAL_SMILES", str(metadata["original_smiles"]))
     mol.SetProp("SMILES_INPUT", str(metadata["original_smiles"]))
-    if metadata["atom_map"]:
-        mol.SetProp("AQME_ATOM_MAP", metadata["atom_map"])
+    refresh_atom_map_metadata(mol)
 
 
 def csv_2_list(constraints):
@@ -788,7 +788,7 @@ def resolve_racerts_charge(args, mol, input_file, log):
 
 
 def resolve_racerts_reacting_atoms(args, mol, input_file, log):
-    """Translate --freeze values into the 1-based reacting atom indices used by RacerTS."""
+    """Translate user maps/one-based XYZ rows to RacerTS's zero-based indices."""
     freeze_atoms = getattr(args, "freeze", []) or []
     if not freeze_atoms:
         return []
@@ -799,7 +799,7 @@ def resolve_racerts_reacting_atoms(args, mol, input_file, log):
     if input_ext == "xyz":
         n_atoms = mol.GetNumAtoms() if mol is not None else 0
         for atom_num in freeze_atoms:
-            atom_idx = int(atom_num)
+            atom_idx = integer_index(atom_num, "freeze index", minimum=1)
             if atom_idx < 1 or atom_idx > n_atoms:
                 log.write(
                     f"\nx  Freeze index {atom_idx} is not available in the XYZ input. "
@@ -808,7 +808,7 @@ def resolve_racerts_reacting_atoms(args, mol, input_file, log):
                 if hasattr(log, "finalize"):
                     log.finalize()
                 sys.exit(1)
-            reacting_atoms.append(atom_idx)
+            reacting_atoms.append(atom_idx - 1)
         return reacting_atoms
 
     if input_ext == "sdf":
@@ -835,7 +835,7 @@ def resolve_racerts_reacting_atoms(args, mol, input_file, log):
         translated = _translate_constraint_indices(
             freeze_atoms, map_to_idx, n_indices=1, log=log
         )
-        return [item[0] + 1 for item in translated]
+        return [item[0] for item in translated]
 
     log.write(
         "\nx  The --freeze option is only supported for SDF and XYZ inputs."
@@ -939,7 +939,8 @@ def com_2_xyz(input_file):
     return str(xyz_path), charge, mult
 
 
-def _resolve_post_min_clashes(mol, conf_id, constraints_dist, min_dist=1.0, tolerance=0.5, max_iters=200):
+def _resolve_post_min_clashes(mol, conf_id, constraints_dist, min_dist=1.0, tolerance=0.5, max_iters=200,
+                             protected_atoms=()):
     """Resolve clashes (< 1.0 A) by moving fragments mathematically after minimization.
 
     The exact optimized distance produced by RDKit is preserved and the adjustment
@@ -1015,6 +1016,8 @@ def _resolve_post_min_clashes(mol, conf_id, constraints_dist, min_dist=1.0, tole
         shift_vec = direction * shift_step
 
         def check_constraints(frag_to_move, vec):
+            if any(idx in protected_atoms for idx in frags[frag_to_move]):
+                return False
             # Check whether moving 'frag_to_move' violates the tolerance
             for (c1, c2), original_dist in minimized_distances.items():
                 f1 = atom_to_frag.get(c1)
@@ -1115,11 +1118,8 @@ def minimize_rdkit_energy(mol, conf, log, FF, maxsteps,
                 constraints_atoms, constraints_dist,
                 constraints_angle, constraints_dihedral
             )
-        except Exception:
-            log.write(
-                '\nx  RDKit constraints could not be applied to this conformer. '
-                'Keeping the unconstrained UFF optimization.'
-            )
+        except Exception as exc:
+            raise ValueError(f"RDKit constraints could not be applied: {exc}") from exc
 
     try:
         forcefield.Initialize()
@@ -1131,7 +1131,10 @@ def minimize_rdkit_energy(mol, conf, log, FF, maxsteps,
         )
 
     # --- APPLY THE MATHEMATICAL ALGORITHM ---
-    _resolve_post_min_clashes(mol, conf, constraints_dist, min_dist=1.0, tolerance=0.5)
+    protected = {int(c[0] if isinstance(c, (list, tuple)) else c) for c in constraints_atoms}
+    protected.update(int(i) for c in constraints_angle + constraints_dihedral for i in c[:-1])
+    _resolve_post_min_clashes(mol, conf, constraints_dist, min_dist=1.0, tolerance=0.5,
+                             protected_atoms=protected)
 
     # the energy is calculated after the displacement so that it corresponds to
     # the geometry that is returned (it feeds the filters and Boltzmann weights)
@@ -1190,7 +1193,10 @@ def realign_mol(mol, conf, coord_Map, alg_Map, mol_template, maxsteps,
     )
 
     # --- APPLY THE MATHEMATICAL ALGORITHM ---
-    _resolve_post_min_clashes(mol, conf, constraints_dist, min_dist=1.0, tolerance=0.8)
+    protected = {int(c[0] if isinstance(c, (list, tuple)) else c) for c in constraints_atoms}
+    protected.update(int(i) for c in constraints_angle + constraints_dihedral for i in c[:-1])
+    _resolve_post_min_clashes(mol, conf, constraints_dist, min_dist=1.0, tolerance=0.8,
+                             protected_atoms=protected)
 
     # the energy is calculated after the displacement so that it corresponds to
     # the geometry that is returned (it feeds the filters and Boltzmann weights)
@@ -1894,7 +1900,7 @@ def select_haptic_rings(haptic_rings):
 
 
 def label_haptic_ring_atoms(mol, haptic_rings, metal_idx=None):
-    """Label only haptic ring atoms with 1000, 1001... then 2000, 2001..."""
+    """Record haptic membership, preserving labels already supplied by users."""
     overwritten_maps = []
     metal_idx = set(metal_idx or [])
 
@@ -1904,11 +1910,18 @@ def label_haptic_ring_atoms(mol, haptic_rings, metal_idx=None):
             if atom_idx in metal_idx:
                 continue
             atom = mol.GetAtomWithIdx(atom_idx)
-            previous_map = atom.GetAtomMapNum()
-            if previous_map:
-                overwritten_maps.append(previous_map)
-            atom.SetAtomMapNum(map_base + atom_offset)
+            atom.SetIntProp("AQME_HAPTIC_GROUP", map_base)
+            atom.SetIntProp("AQME_HAPTIC_OFFSET", atom_offset)
+            # Existing user labels remain authoritative. New internal labels
+            # are assigned only to atoms that did not have a user identity.
+            if atom.GetAtomMapNum() == 0:
+                occupied = {a.GetAtomMapNum() for a in mol.GetAtoms()}
+                label = map_base + atom_offset
+                while label in occupied:
+                    label += 1
+                atom.SetAtomMapNum(label)
 
+    refresh_atom_map_metadata(mol)
     return overwritten_maps
 
 
@@ -2021,8 +2034,8 @@ def apply_haptic_constraints(
         log.write(
             "\no  AQME detected haptic ring binding to a metal and is applying "
             "automatic constraints for the hapticity link. Hydrogens should be "
-            "explicit. The ring atoms do not need to be mapped by the user; "
-            "AQME labels only the ring atoms automatically as 1000, 1001, etc."
+            "explicit. AQME preserves user labels and assigns unused map labels "
+            "to unmapped ring atoms, starting at 1000."
         )
         if len(haptic_rings) < len(detected_haptic_rings):
             log.write(
@@ -2035,11 +2048,6 @@ def apply_haptic_constraints(
             f"\"{aromatic_constraints_angle}\" --constraints_dihedral "
             f"\"{aromatic_constraints_dihedral}\""
         )
-        if overwritten_maps:
-            log.write(
-                "\no  Existing atom-map numbers on haptic ring atoms were replaced "
-                "with 1000+ labels, so the previous labels were lost."
-            )
 
     return constraints_atoms, constraints_dist, constraints_angle, constraints_dihedral
 
@@ -2112,12 +2120,15 @@ def _translate_constraint_indices(constraints, map_to_idx, n_indices, log=None):
 
     translated = []
     for constraint in constraints:
-        if n_indices == 1 and not isinstance(constraint, (list, tuple)):
+        if n_indices == 1 and not isinstance(constraint, (list, tuple, np.ndarray)):
             new_constraint = [constraint]
         else:
             new_constraint = list(constraint)
+        expected = n_indices if n_indices == 1 else n_indices + 1
+        if len(new_constraint) != expected:
+            raise ValueError(f"Constraint requires {expected} values: {constraint}")
         for i in range(n_indices):
-            original = int(new_constraint[i])
+            original = integer_index(new_constraint[i], "constraint atom-map label", minimum=1)
             if original not in map_to_idx:
                 if log is not None:
                     log.write(
@@ -2130,6 +2141,10 @@ def _translate_constraint_indices(constraints, map_to_idx, n_indices, log=None):
                         log.finalize()
                 sys.exit(1)
             new_constraint[i] = map_to_idx[original]
+        if len(set(new_constraint[:n_indices])) != n_indices:
+            raise ValueError("Constraint atom identifiers must be distinct")
+        if n_indices > 1 and not np.isfinite(float(new_constraint[-1])):
+            raise ValueError("Constraint target must be finite")
         translated.append(new_constraint)
     return translated
 

@@ -30,7 +30,8 @@ class FakeLog:
 
 def _build_fake_racerts_generator(template_mol):
     class FakeConformerGenerator:
-        def generate_conformers(self, file_name, charge, reacting_atoms):
+        def generate_conformers(self, file_name, charge, reacting_atoms, frozen_atoms):
+            assert frozen_atoms == reacting_atoms
             generated = Chem.Mol(template_mol)
             generated.RemoveAllConformers()
             generated.AddConformer(Chem.Conformer(template_mol.GetNumAtoms()), assignId=True)
@@ -46,7 +47,7 @@ def test_resolve_racerts_reacting_atoms_sdf_uses_atom_maps():
 
     reacting_atoms = resolve_racerts_reacting_atoms(args, mol, "example.sdf", log)
 
-    assert reacting_atoms == [1, 2]
+    assert reacting_atoms == [0, 1]
 
 
 def test_resolve_racerts_reacting_atoms_xyz_uses_file_order():
@@ -59,7 +60,7 @@ def test_resolve_racerts_reacting_atoms_xyz_uses_file_order():
 
     reacting_atoms = resolve_racerts_reacting_atoms(args, FakeMol(), "example.xyz", log)
 
-    assert reacting_atoms == [1, 3, 5]
+    assert reacting_atoms == [0, 2, 4]
 
 
 def test_resolve_racerts_charge_defaults_to_zero_for_xyz():

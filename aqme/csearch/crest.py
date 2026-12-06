@@ -4,6 +4,7 @@
 
 from __future__ import print_function, absolute_import
 import os
+from aqme.atom_indices import write_mapped_sdf
 import glob
 import numpy as np
 from rdkit.Chem import AllChem as Chem
@@ -571,6 +572,9 @@ def xtb_opt_main(
             mol_supplier = load_sdf(file)
         
         mol_rd = rdkit.Chem.RWMol(mol_supplier[0])
+        if mol is not None:
+            from aqme.atom_indices import copy_atom_identity
+            mol_rd = copy_atom_identity(mol, mol_rd)
         file_nopath = os.path.basename(Path(file)).split(".sdf")[0]
         
         if self.args.program.lower() == "xtb":
@@ -604,7 +608,7 @@ def xtb_opt_main(
             passing_geom = geom_filter(self, mol_ensemb, mol_rd, geom)
             
             if passing_geom and sdwriter:
-                sdwriter.write(mol_rd)
+                write_mapped_sdf(sdwriter, mol_rd)
             
             # Clean up files
             del mol_supplier
@@ -625,7 +629,7 @@ def xtb_opt_main(
         # Write sorted molecules
         sdwriter = Chem.SDWriter(csearch_file)
         for mol in suppl:
-            sdwriter.write(mol)
+            write_mapped_sdf(sdwriter, mol)
         sdwriter.close()
         
         # Apply clustering if needed
@@ -737,6 +741,22 @@ def create_xcontrol(
         Uses ranges in atom lists to handle large systems efficiently.
     """
     
+    from aqme.atom_indices import integer_index
+    constraints_atoms = [integer_index(a[0] if isinstance(a, (list, tuple, np.ndarray)) else a)
+                         for a in constraints_atoms]
+    normalized = []
+    for values, count in zip((constraints_dist, constraints_angle, constraints_dihedral), (2, 3, 4)):
+        entries = []
+        for value in values:
+            if len(value) != count + 1:
+                raise ValueError("Invalid geometric constraint length")
+            indices = [integer_index(i) for i in value[:count]]
+            if len(set(indices)) != count or not np.isfinite(float(value[count])):
+                raise ValueError("Constraint atoms must be distinct and targets finite")
+            entries.append(indices + [float(value[count])])
+        normalized.append(entries)
+    constraints_dist, constraints_angle, constraints_dihedral = normalized
+
     def _collect_unique_atoms(constraints_atoms, constraints_dist, constraints_angle, constraints_dihedral):
         """Collect all unique atom indices from all constraint types."""
         unique_atoms = []
@@ -920,126 +940,34 @@ def nci_ts_mol(
         - Preserves constraints when atom mapping is present in SMILES
     """
     
-    def _convert_constraints_to_array(constraints):
-        """Convert constraint list to numpy array of floats."""
-        if constraints is not None and constraints != []:
-            return np.array([[float(y) for y in x] for x in constraints])
-        return constraints
-    
-    def _create_3d_fragments(smiles_list, with_hydrogens=False):
-        """Generate 3D structures from SMILES strings."""
-        fragments = []
-        for smiles in smiles_list:
-            mol = Chem.MolFromSmiles(smiles)
-            if with_hydrogens:
-                mol = Chem.AddHs(mol)
-            Chem.EmbedMultipleConfs(mol, numConfs=1, randomSeed=seed)
-            fragments.append(mol)
-        return fragments
-    
-    def _combine_fragments(fragments, spacing=5.0):
-        """Combine molecular fragments with spatial offsets."""
-        if not fragments:
-            return None
-            
-        combined = fragments[0]
-        coord = [0.0, 0.0, spacing]
-        
-        for fragment in fragments[1:]:
-            offset = Geometry.Point3D(coord[0], coord[1], coord[2])
-            combined = Chem.CombineMols(combined, fragment, offset)
-            coord[1] += spacing
-            Chem.SanitizeMol(combined)
-            
-        return combined
-    
-    def _perform_constrained_embed(mol, template, seed, log):
-        """Try constrained embedding with fallback options."""
-        try:
-            return Chem.ConstrainedEmbed(mol, template, randomseed=seed)
-        except ValueError:
-            # Try again with hydrogens removed from template
-            template_no_h = Chem.RemoveHs(template)
-            try:
-                return Chem.ConstrainedEmbed(mol, template_no_h, randomseed=seed)
-            except ValueError:
-                log.write("\nx  Constrained optimization failed due to an embedding problem with RDKit that could not be fixed!")
-                return mol
+    from aqme.atom_indices import atom_map_to_index, refresh_atom_map_metadata
+    from aqme.csearch.utils import _translate_constraint_indices
 
-    def _update_hydrogen_atom_mapping(mol):
-        """Assign atom mapping numbers to hydrogens."""
-        atom_map_nums = [atom.GetAtomMapNum() for atom in mol.GetAtoms()]
-        max_map = max(atom_map_nums)
-        
-        for atom in mol.GetAtoms():
-            if atom.GetSymbol() == "H":
-                max_map += 1
-                atom.SetAtomMapNum(int(max_map))
-    
-    # Convert all constraints to numpy arrays
-    using_const = None
-    if constraints_atoms is not None and constraints_atoms != []:
-        using_const = constraints_atoms
-        constraints_atoms = _convert_constraints_to_array(constraints_atoms)
-    if constraints_dist is not None and constraints_dist != []:
-        using_const = constraints_dist
-        constraints_dist = _convert_constraints_to_array(constraints_dist)
-    if constraints_angle is not None and constraints_angle != []:
-        using_const = constraints_angle
-        constraints_angle = _convert_constraints_to_array(constraints_angle)
-    if constraints_dihedral is not None and constraints_dihedral != []:
-        using_const = constraints_dihedral
-        constraints_dihedral = _convert_constraints_to_array(constraints_dihedral)
-    
-    # Generate 3D structures for fragments (both with and without H)
-    molsH = _create_3d_fragments(smi, with_hydrogens=True)
-    mols = _create_3d_fragments(smi, with_hydrogens=False)
-    
-    # Combine fragments into single molecules
-    molH = _combine_fragments(molsH)
-    mol = _combine_fragments(mols)
-    mol = Chem.AddHs(mol)
-    
-    # Perform constrained embedding
-    mol = _perform_constrained_embed(mol, molH, seed, log)
-    
-    # Update atom mapping for hydrogens
-    _update_hydrogen_atom_mapping(mol)
-    
-    # Adapt constraints based on atom mapping
-    adapted_atoms = []
-    adapted_dist = []
-    adapted_angle = []
-    adapted_dihedral = []
-    
-    if using_const is not None and using_const != []:
-        from aqme.csearch.utils import _translate_constraint_indices
-        
-        map_to_idx = {}
-        for atom in mol.GetAtoms():
-            map_num = atom.GetAtomMapNum()
-            if map_num > 0:
-                map_to_idx[map_num] = atom.GetIdx()
-        
-        # Adapt atom constraints are different because they only have one index, so we need to handle them separately
-        if constraints_atoms is not None and len(constraints_atoms) > 0:
-            wrapped = [[a] for a in constraints_atoms]
-            adapted_atoms = [c[0] for c in _translate_constraint_indices(
-                wrapped, map_to_idx, 1, log=log)]
-        else:
-            adapted_atoms = []
-        
-        adapted_dist = _translate_constraint_indices(
-            constraints_dist or [], map_to_idx, 2, log=log)
-        adapted_angle = _translate_constraint_indices(
-            constraints_angle or [], map_to_idx, 3, log=log)
-        adapted_dihedral = _translate_constraint_indices(
-            constraints_dihedral or [], map_to_idx, 4, log=log)
-    
-    return (
-        mol,
-        adapted_atoms,
-        adapted_dist,
-        adapted_angle,
-        adapted_dihedral,
-    )
+    # Retain explicit hydrogens, their labels, and one consistent atom order
+    # throughout embedding. Combining heavy atoms and adding H again would
+    # destroy user labels on H atoms.
+    params = Chem.SmilesParserParams()
+    params.removeHs = False
+    fragments = []
+    for smiles in smi:
+        fragment = Chem.MolFromSmiles(smiles, params)
+        if fragment is None:
+            raise ValueError(f"Invalid aggregate SMILES: {smiles}")
+        fragment = Chem.AddHs(fragment)
+        if Chem.EmbedMolecule(fragment, randomSeed=seed) != 0:
+            raise ValueError(f"Could not embed aggregate fragment: {smiles}")
+        fragments.append(fragment)
+    mol = fragments[0]
+    for index, fragment in enumerate(fragments[1:], start=1):
+        mol = Chem.CombineMols(mol, fragment, Geometry.Point3D(0.0, 5.0 * index, 5.0))
+    Chem.SanitizeMol(mol)
+    mapping = atom_map_to_index(mol)
+    values = []
+    for constraints, count in zip(
+        (constraints_atoms, constraints_dist, constraints_angle, constraints_dihedral), (1, 2, 3, 4)
+    ):
+        constraints = [] if constraints is None else list(constraints)
+        translated = _translate_constraint_indices(constraints, mapping, count, log=log)
+        values.append([entry[0] for entry in translated] if count == 1 else translated)
+    refresh_atom_map_metadata(mol)
+    return (mol, *values)

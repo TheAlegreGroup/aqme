@@ -206,6 +206,10 @@ from aqme.csearch.utils import (
     substituted_mol,
     set_metal_atomic_number
 )
+from aqme.csearch.utils import _translate_constraint_indices
+from aqme.atom_indices import (
+    atom_map_to_index, copy_atom_identity, refresh_atom_map_metadata, write_mapped_sdf,
+)
 from aqme.csearch.templates import check_metal_neigh, template_embed
 from aqme.utils import (
     check_crest,
@@ -730,6 +734,16 @@ class csearch:
                     )
             else:
                 mol = smi
+                if check_constraints(constraints_atoms, constraints_dist, constraints_angle, constraints_dihedral):
+                    mapping = atom_map_to_index(mol)
+                    translated = [
+                        _translate_constraint_indices(values, mapping, count, log=self.args.log)
+                        for values, count in zip(
+                            (constraints_atoms, constraints_dist, constraints_angle, constraints_dihedral),
+                            (1, 2, 3, 4),
+                        )
+                    ]
+                    constraints_atoms, constraints_dist, constraints_angle, constraints_dihedral = translated
                 complex_ts = check_constraints(
                     constraints_atoms,
                     constraints_dist,
@@ -754,7 +768,9 @@ class csearch:
             
             if metal_atoms:
                 # For metal-containing molecules, substitute metals with iodine first
-                metal_idx, metal_sym = substituted_mol(mol, "I", metal_atoms)
+                metal_idx, metal_sym = substituted_mol(
+                    mol, None if self._should_use_crest() else "I", metal_atoms
+                )
                 
                 # Try metal template first
                 if complex_type:
@@ -1274,12 +1290,7 @@ class csearch:
                 "RacerTS returned a structure with a different atom count than the input SDF/XYZ."
             )
 
-        for atom_idx in range(source_mol.GetNumAtoms()):
-            target_mol.GetAtomWithIdx(atom_idx).SetAtomMapNum(
-                source_mol.GetAtomWithIdx(atom_idx).GetAtomMapNum()
-            )
-
-        return target_mol
+        return copy_atom_identity(source_mol, target_mol)
 
     def _run_racerts_sampling(
         self, mol, name, charge, mult, smi, geom, sample,
@@ -1305,7 +1316,7 @@ class csearch:
             self._error_exit("The --freeze option requires at least one atom index.")
 
         self.args.log.write(
-            f"\no  Running RacerTS with frozen atoms {reacting_atoms} "
+            f"\no  Running RacerTS with frozen XYZ atoms {[index + 1 for index in reacting_atoms]} "
             f"({os.path.basename(Path(name))})"
         )
         if source_ext == "sdf":
@@ -1335,10 +1346,13 @@ class csearch:
                 source_xyz = temp_xyz
 
             cg = ConformerGenerator()
+            # Specify the exact frozen set rather than letting RacerTS infer
+            # additional neighboring atoms from the reaction center.
             ts_conformers_mol = cg.generate_conformers(
                 file_name=str(source_xyz),
                 charge=charge,
                 reacting_atoms=reacting_atoms,
+                frozen_atoms=reacting_atoms,
             )
             ts_conformers_mol = self._copy_racerts_atom_maps(mol, ts_conformers_mol)
             output_sdf = self.csearch_folder / f"{name}_{self.args.program.lower()}{self.args.output}"
@@ -1372,7 +1386,10 @@ class csearch:
                     [],
                     [],
                     sample,
-                    constraints_atoms=constraints_atoms,
+                    constraints_atoms=sorted(set(reacting_atoms) | {
+                        int(item[0] if isinstance(item, (list, tuple)) else item)
+                        for item in constraints_atoms
+                    }),
                     constraints_dist=constraints_dist,
                     constraints_angle=constraints_angle,
                     constraints_dihedral=constraints_dihedral,
@@ -1454,7 +1471,7 @@ class csearch:
             
             # Sort by energy and write
             for _, mol in sorted(molecules, key=lambda x: x[0]):
-                sdwriter_rd.write(mol)
+                write_mapped_sdf(sdwriter_rd, mol)
 
     def rdkit_search(
         self, mol, name, csearch_file, charge, mult,
@@ -1850,7 +1867,7 @@ class csearch:
                 if original_atn is not None:
                     mol.GetAtomWithIdx(original_atn[1]).SetAtomicNum(original_atn[0])
                     
-        sdwriter.write(mol, -1)
+        write_mapped_sdf(sdwriter, mol, -1)
         return 1
         
     def _minimize_metal_conformer(
@@ -2354,6 +2371,7 @@ class csearch:
         mol.SetProp("Real charge", str(charge))
         mol.SetProp("Mult", str(mult))
         mol.SetProp("SMILES", str(smi))
+        refresh_atom_map_metadata(mol)
         if original_smiles is not None:
             mol.SetProp("SMILES_INPUT", str(original_smiles))
             mol.SetProp("_AQME_ORIGINAL_SMILES", str(original_smiles))
