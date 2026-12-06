@@ -10,7 +10,7 @@ import tempfile
 
 
 def stage_workspace(project_root, workspace):
-    for folder in ("aqme", "tests", "Example_workflows", "scripts"):
+    for folder in ("aqme", "tests", "Example_workflows", "scripts", "environment"):
         source = project_root / folder
         if source.exists():
             shutil.copytree(source, workspace / folder, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
@@ -29,7 +29,7 @@ def stage_workspace(project_root, workspace):
                     path.write_text(text.replace("/root/project", workspace.as_posix()), encoding="utf-8")
 
 
-def run(pytest_args, artifacts, project_root=None):
+def run(pytest_args, artifacts, project_root=None, tier="all"):
     project_root = Path(project_root or Path(__file__).resolve().parents[1])
     artifacts = Path(artifacts).resolve()
     artifacts.mkdir(parents=True, exist_ok=True)
@@ -43,7 +43,10 @@ def run(pytest_args, artifacts, project_root=None):
         coverage_config = workspace / ".coveragerc"
         coverage_config.write_text("[run]\nrelative_files = True\nsource = aqme\n", encoding="utf-8")
         command = [sys.executable, "-m", "pytest", "-o", f"cache_dir={workspace / '.pytest_cache'}",
+                   "--basetemp", str(workspace / "pytest-tmp"),
                    f"--junitxml={artifacts / 'junit.xml'}", *pytest_args]
+        if tier != "all":
+            command += ["-m", "fast" if tier == "fast" else "not fast"]
         if any(arg.startswith("--cov") for arg in pytest_args):
             command += [f"--cov-config={coverage_config}", f"--cov-report=xml:{artifacts / 'coverage.xml'}"]
         result = subprocess.run(command, cwd=workspace, env=env)
@@ -54,9 +57,10 @@ def run(pytest_args, artifacts, project_root=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", type=Path)
+    parser.add_argument("--tier", choices=("all", "fast", "integration"), default="all")
     args, pytest_args = parser.parse_known_args()
     artifacts = args.artifacts or Path(tempfile.mkdtemp(prefix="aqme-test-artifacts-"))
-    return run(pytest_args, artifacts)
+    return run(pytest_args, artifacts, tier=args.tier)
 
 
 if __name__ == "__main__":

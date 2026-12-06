@@ -32,6 +32,9 @@ jobs:
     # CircleCI will report the results back to your VCS provider.
     steps:
       - checkout
+      - restore_cache:
+          keys:
+            - aqme-pip-v1-{{ arch }}-{{ checksum "environment/env_aqme.yaml" }}-{{ checksum "setup.py" }}
       # - python/install-packages:
       #     pkg-manager: pip
           # app-dir: ~/project/package-directory/  # If your requirements.txt isn't in the root directory.
@@ -65,10 +68,14 @@ jobs:
           pip install pytest
           pip install pytest-cov
           pip install pytest-mock
-          pip install pytest-timer
-          
+      - save_cache:
+          key: aqme-pip-v1-{{ arch }}-{{ checksum "environment/env_aqme.yaml" }}-{{ checksum "setup.py" }}
+          paths:
+            - /root/.cache/pip
+      - run: |
+          source activate base
+          conda activate cheminf
           export OMP_NUM_THREADS=1
-          echo "nproc: $(nproc)"; python -c "import os; print('cpu_count:', os.cpu_count())"
           python scripts/run_tests.py --artifacts /tmp/aqme-test-artifacts -v --durations=20 --cov=aqme
       - persist_to_workspace:
           root: /tmp/aqme-test-artifacts

@@ -24,6 +24,18 @@ outside the source checkout. ``--artifacts PATH`` selects an artifact directory.
 CircleCI uses the same launcher. Absolute paths in legacy YAML fixtures are
 adapted only in the temporary copy so the fixtures work on Windows and Linux.
 
+For short feedback while editing code, select the fast regression tier:
+
+.. code-block:: shell
+
+   python scripts/run_tests.py --tier fast -q
+   python scripts/run_tests.py --tier integration -q
+
+The fast tier checks calculations with small fixtures and controlled backends.
+It excludes model downloads and native geometry optimization. The default
+``--tier all`` runs both tiers, and CircleCI continues to run the complete suite.
+Existing scientific test assertions are not changed by tier selection.
+
 Profile a workflow
 ------------------
 
