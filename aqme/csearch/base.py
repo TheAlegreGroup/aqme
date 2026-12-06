@@ -2267,7 +2267,8 @@ class csearch:
         )
         return conformer_filters(
             self, sorted_all_cids, cenergy, outmols,
-            force_full_filters=force_filters
+            force_full_filters=force_filters,
+            energy_window=self.args.ewin_csearch,
         )
         
     def _write_conformers(

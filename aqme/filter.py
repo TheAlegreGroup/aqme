@@ -319,11 +319,12 @@ def filters(mol, log, molwt_cutoff):
     return True
 
 
-def conformer_filters(self, sorted_all_cids, cenergy, outmols, force_full_filters=False):
+def conformer_filters(self, sorted_all_cids, cenergy, outmols, force_full_filters=False,
+                      energy_window=None):
     """Apply fragment-aware conformer filtering.
 
     Normal systems use an energy + PMI + RMSD cascade:
-    1. Energy window filter (ewin_cmin)
+    1. Energy window filter (explicit window, or ewin_cmin for CMIN)
     2. Pre-filter based on energy differences
     3. PMI pre-filter and RMSD duplicate check
 
@@ -335,6 +336,8 @@ def conformer_filters(self, sorted_all_cids, cenergy, outmols, force_full_filter
         sorted_all_cids (list): List of conformer IDs sorted by energy
         cenergy (dict/list): Conformer energies indexed by ID
         outmols (dict/list): Conformer molecule objects indexed by ID
+        energy_window (float, optional): Module-specific energy window in kcal/mol.
+            Defaults to ewin_cmin; CSEARCH passes ewin_csearch explicitly.
     
     Returns:
         list: Selected conformer IDs that pass all filters
@@ -357,7 +360,7 @@ def conformer_filters(self, sorted_all_cids, cenergy, outmols, force_full_filter
         sortedcids = apply_energy_window_filter(
             sorted_all_cids,
             cenergy,
-            self.args.ewin_cmin,
+            self.args.ewin_cmin if energy_window is None else energy_window,
         )
 
         # Stage 2: Pre-filter based on energy differences only
