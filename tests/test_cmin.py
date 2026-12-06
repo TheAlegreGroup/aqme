@@ -102,7 +102,7 @@ def _make_fake_famex(monkeypatch, explorer_calls):
             self.atoms = atoms
 
         def run(self, fmax=None, steps=None):
-            return {"optimized_atoms": self.atoms}
+            return {"optimized_atoms": self.atoms, "converged": True}
 
     fake_famex.Explorer = FakeExplorer
     fake_analysis.frequency = fake_frequency

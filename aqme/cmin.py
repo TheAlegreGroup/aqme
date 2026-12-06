@@ -197,11 +197,18 @@ def _run_famex_worker(mol, conf_name, charge, mult, constraints, program, target
         )
         result = explorer.run(fmax=fmax, steps=steps)
 
+        if not result.get("converged", False):
+            raise ValueError(f"Optimization did not converge within {steps} steps")
+
         optimised_atoms = result["optimized_atoms"]
-        energy_ev = optimised_atoms.get_potential_energy()  # eV
+        energy_ev = float(optimised_atoms.get_potential_energy())  # eV
+        if not np.isfinite(energy_ev):
+            raise ValueError("Optimization returned a non-finite energy")
         energy_kcal = energy_ev * EV_TO_KCAL
 
-        positions = optimised_atoms.get_positions()  # Å
+        positions = np.asarray(optimised_atoms.get_positions(), dtype=float)  # Å
+        if positions.shape != (mol.GetNumAtoms(), 3) or not np.isfinite(positions).all():
+            raise ValueError("Optimization returned invalid atomic coordinates")
         conf = mol.GetConformer()
         for i, (x, y, z) in enumerate(positions):
             conf.SetAtomPosition(i, Point3D(x, y, z))
