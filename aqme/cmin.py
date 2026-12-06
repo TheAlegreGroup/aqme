@@ -510,7 +510,7 @@ class cmin:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, check=True)
             states = xyz_frame_states(file)
-            mols = [mol for mol in Chem.SDMolSupplier(str(sdf_file), removeHs=False)]
+            mols = list(Chem.SDMolSupplier(str(sdf_file), removeHs=False, sanitize=False))
             if len(mols) != len(states):
                 raise ValueError(f'XYZ conversion changed the number of frames in {file}')
             writer = Chem.SDWriter(str(sdf_file))

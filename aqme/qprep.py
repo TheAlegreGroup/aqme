@@ -321,7 +321,9 @@ class qprep:
                 "obabel", "-ixyz", conf_file, "-osdf", f"-O{sdf_path}",
             ]
             subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-            mols = list(Chem.SDMolSupplier(sdf_path, removeHs=False))
+            # QM/transition-state geometries can have nonstandard valences.
+            # Keep their atoms and properties for QPREP without sanitizing bonds.
+            mols = list(Chem.SDMolSupplier(sdf_path, removeHs=False, sanitize=False))
             with Chem.SDWriter(sdf_path) as writer:
                 for mol in mols:
                     if mol is not None:

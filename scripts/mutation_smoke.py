@@ -58,6 +58,10 @@ MUTATIONS = (
      "tests/test_charge_mult_handoffs.py::test_xyz_state_is_read_from_its_own_frame"),
     ("xyz_reuses_first_frame_state", "aqme/cmin.py", "zip(mols, states)", "zip(mols, [states[0]] * len(mols))",
      "tests/test_charge_mult_frame_alignment.py::test_xyz_frame_states_stay_paired_after_real_conversion"),
+    ("xyz_drops_nonstandard_valence", "aqme/qprep.py",
+     'Chem.SDMolSupplier(sdf_path, removeHs=False, sanitize=False)',
+     'Chem.SDMolSupplier(sdf_path, removeHs=False, sanitize=True)',
+     "tests/test_charge_mult_transition_geometries.py::test_nonstandard_xyz_valence_keeps_geometry_and_each_frames_state"),
 )
 
 
