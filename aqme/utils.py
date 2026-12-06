@@ -230,12 +230,12 @@ def set_destination(self, module):
     """
     if self.args.destination is None:
         destination = self.args.initial_dir.joinpath(module)
-    elif self.args.initial_dir.joinpath(self.args.destination).exists():
-        destination = Path(self.args.initial_dir.joinpath(self.args.destination))
     else:
-        destination = Path(self.args.destination)
+        destination = Path(self.args.destination).expanduser()
+        if not destination.is_absolute():
+            destination = self.args.initial_dir / destination
     
-    return destination
+    return Path(os.path.abspath(destination))
 
 
 def _parse_gaussian_input(input_lines):
@@ -564,28 +564,13 @@ def _setup_working_directory(self):
     # Get PATH for the files option
     self.files = get_files(self.files)
     
-    # Determine working directory
-    if not isinstance(self.files, list):
-        self.w_dir_main = os.path.dirname(self.files)
-    elif len(self.files) != 0:
-        self.w_dir_main = os.path.dirname(self.files[0])
-    else:
-        self.w_dir_main = os.getcwd()
-    
-    # Resolve working directory path
-    if (Path(f"{self.w_dir_main}").exists() 
-        and os.getcwd() not in f"{self.w_dir_main}"):
-        self.w_dir_main = Path(f"{os.getcwd()}/{self.w_dir_main}")
-    else:
-        self.w_dir_main = Path(self.w_dir_main)
+    # File paths are already absolute; an external input directory must never
+    # be prefixed with the current directory a second time.
+    self.w_dir_main = Path(self.files[0]).parent if self.files else Path.cwd()
     
     # Setup isomerization input path if needed
     if self.isom_type is not None:
-        if (Path(f"{self.isom_inputs}").exists() 
-            and os.getcwd() not in f"{self.isom_inputs}"):
-            self.isom_inputs = Path(f"{os.getcwd()}/{self.isom_inputs}")
-        else:
-            self.isom_inputs = Path(self.isom_inputs)
+        self.isom_inputs = Path(os.path.abspath(Path(self.isom_inputs).expanduser()))
     
     # Validate working directory exists
     if not self.w_dir_main.exists():
@@ -1322,8 +1307,8 @@ def check_files(self, module):
     if len(self.args.files) == 0:
         self.args.log.write(
             f'\nx  No files were found! In the "files" option, make sure that '
-            f'1) the PATH to the files is correct, 2) the PATH doesn\'t start with "/", '
-            f'and 3) you use quotation marks if you are using * (i.e. --files "{format_file}")'
+            f'the absolute or relative PATH is correct and wildcards are quoted '
+            f'(i.e. --files "{format_file}")'
         )
         no_file_found = True
     else:
@@ -1332,8 +1317,7 @@ def check_files(self, module):
                 no_file_found = True
                 self.args.log.write(
                     f'\nx  File {file} was not found! In the "files" option, '
-                    f'make sure that 1) the PATH to the files is correct and '
-                    f'2) the PATH doesn\'t start with "/".'
+                    f'make sure that the absolute or relative PATH is correct.'
                 )
                 break
     
@@ -1466,35 +1450,36 @@ def get_files(value):
     Returns:
         list: Expanded list of absolute file paths
     """
-    # Parse string to list if needed
-    if not isinstance(value, list):
-        value = value.replace('[', ']').replace(',', ']').split(']')
-        while '' in value:
-            value.remove('')
-    
-    new_value = []
-    for val in value:
-        if not isinstance(val, Path):
-            # Add current directory to relative paths
-            if Path(f"{val}").exists() and os.getcwd() not in f"{val}":
-                new_value.append(f"{os.getcwd()}/{val}")
-            
-            # Expand wildcards
-            elif '*' in val:
-                if os.getcwd() not in f"{val}":
-                    list_of_val = glob.glob(f"{os.getcwd()}/{val}")
-                else:
-                    list_of_val = glob.glob(val)
-                
-                for ele in list_of_val:
-                    new_value.append(ele)
-            
-            else:
-                new_value.append(val)
+    if value is None:
+        return []
+    if isinstance(value, (str, os.PathLike)):
+        text = os.fspath(value)
+        if not text.strip():
+            return []
+        stripped = text.strip()
+        if stripped.startswith('[') and stripped.endswith(']') and not Path(text).exists():
+            try:
+                value = ast.literal_eval(stripped)
+            except (ValueError, SyntaxError):
+                # Retain the legacy unquoted [file1,file2] input form.
+                value = [item.strip().strip("'\"") for item in stripped[1:-1].split(',') if item.strip()]
         else:
-            new_value.append(val.as_posix())
-    
-    return new_value
+            value = [text]
+
+    paths, seen = [], set()
+    for entry in value:
+        path = Path(entry).expanduser()
+        if not path.is_absolute():
+            path = Path.cwd() / path
+        matches = [path] if path.exists() or not glob.has_magic(str(path)) else sorted(glob.glob(str(path)))
+        for match in matches:
+            # abspath normalizes dots without changing a symlink's filename.
+            absolute = Path(os.path.abspath(match)).as_posix()
+            key = os.path.normcase(absolute)
+            if key not in seen:
+                paths.append(absolute)
+                seen.add(key)
+    return paths
 
 
 def _check_openbabel(self):

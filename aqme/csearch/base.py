@@ -529,8 +529,7 @@ class csearch:
             self._error_exit(
                 f'File {os.path.basename(csearch_file)} was not found! '
                 'In the "input" option, make sure that:\n'
-                '1) The PATH to the files is correct\n'
-                '2) The PATH doesn\'t start with "/"'
+                'The absolute or relative PATH to the files is correct'
             )
             
     def _get_file_format(self, file_path):
