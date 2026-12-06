@@ -76,7 +76,14 @@ jobs:
           source activate base
           conda activate cheminf
           export OMP_NUM_THREADS=1
-          python scripts/run_tests.py --artifacts /tmp/aqme-test-artifacts -v --durations=20 --cov=aqme
+          python scripts/mutation_smoke.py --artifacts /tmp/aqme-mutation-artifacts
+          python scripts/run_tests.py --artifacts /tmp/aqme-test-artifacts -v --durations=20 --cov=aqme --cov-branch
+      - store_artifacts:
+          path: /tmp/aqme-mutation-artifacts
+      - store_test_results:
+          path: /tmp/aqme-test-artifacts
+      - store_artifacts:
+          path: /tmp/aqme-test-artifacts
       - persist_to_workspace:
           root: /tmp/aqme-test-artifacts
           paths:

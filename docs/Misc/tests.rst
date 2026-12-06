@@ -36,6 +36,22 @@ It excludes model downloads and native geometry optimization. The default
 ``--tier all`` runs both tiers, and CircleCI continues to run the complete suite.
 Existing scientific test assertions are not changed by tier selection.
 
+Check that regressions detect faults
+-----------------------------------
+
+CircleCI collects branch coverage and runs a short mutation smoke check before
+the complete test suite. The check first verifies that selected new regressions
+pass, then introduces representative shared-default and unsorted-energy bugs
+into disposable source copies. It succeeds only if the regressions detect both
+faults as test failures, without collection or fixture errors.
+
+.. code-block:: shell
+
+   python scripts/mutation_smoke.py --artifacts /tmp/aqme-mutation-results
+
+The original source files and test assertions are never modified. The artifacts
+include each run's JUnit report and output, plus a small JSON result summary.
+
 Profile a workflow
 ------------------
 
