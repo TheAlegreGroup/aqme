@@ -67,6 +67,7 @@ import sys
 import glob
 import time
 import json
+import math
 import pandas as pd
 
 from aqme.utils import (
@@ -866,8 +867,10 @@ class qprep:
         for i, line in enumerate(lines):
             # get charge and mult
             if line.find("Charge = ") > -1:
-                charge = int(line.split()[2])
-                mult = int(line.split()[5].rstrip("\n"))
+                fields = line.split()
+                if len(fields) >= 6:
+                    charge = int(fields[2])
+                    mult = int(fields[5])
             # get number of atoms
             elif line.find("Symbolic Z-matrix:") > -1:
                 for j in range(i + 2, len(lines)):
@@ -1154,7 +1157,8 @@ def _find_rms_coordinates(outlines, target_ori, min_RMS, n_atoms):
         if target_ori in line:
             count_RMS += 1
             if count_RMS == min_RMS:
-                return [i + 5, i + 5 + n_atoms]
+                bounds = [i + 5, i + 5 + n_atoms]
+                return bounds if _parse_gaussian_coordinates(outlines, *bounds)[0] else []
     return []
     
 def _find_final_coordinates(outlines, target_ori, n_atoms): 
@@ -1170,7 +1174,9 @@ def _find_final_coordinates(outlines, target_ori, n_atoms):
     """
     for i in reversed(range(len(outlines))):
         if target_ori in outlines[i]:
-            return [i + 5, i + 5 + n_atoms]
+            bounds = [i + 5, i + 5 + n_atoms]
+            if _parse_gaussian_coordinates(outlines, *bounds)[0]:
+                return bounds
     return []
     
 def _parse_gaussian_coordinates(outlines, start, end):
@@ -1187,17 +1193,26 @@ def _parse_gaussian_coordinates(outlines, start, end):
     per_tab = periodic_table()
     atom_types = []
     cartesians = []
+    if start < 0 or end > len(outlines) or end <= start:
+        return [], []
     
     for i in range(start, end):
         fields = outlines[i].split()
         
         # Get atom symbol
-        massno = int(fields[1])
+        if len(fields) < 6:
+            return [], []
+        try:
+            massno = int(fields[1])
+            coords = [float(x.replace('D', 'E')) for x in fields[3:6]]
+        except ValueError:
+            return [], []
+        if not 0 < massno < len(per_tab) or not all(math.isfinite(x) for x in coords):
+            return [], []
         atom_symbol = per_tab[massno] if massno < len(per_tab) else "XX"
         atom_types.append(atom_symbol)
         
         # Get coordinates
-        coords = [float(x) for x in fields[3:6]]
         cartesians.append(coords)
         
     return atom_types, cartesians

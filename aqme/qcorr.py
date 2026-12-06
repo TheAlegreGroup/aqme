@@ -402,7 +402,7 @@ class qcorr:
 
     def _detect_basis_scf_errors(self, outlines, termination, errortype, cclib_data):
         """Detect basis set incompatibilities and SCF errors from output file"""
-        for i in reversed(range(len(outlines) - 15, len(outlines))):
+        for i in reversed(range(max(0, len(outlines) - 15), len(outlines))):
             if (
                 outlines[i].find("Normal termination") > -1
                 and errortype != "no_freq"
@@ -414,8 +414,8 @@ class qcorr:
                 ] = "SP calculation"
                 break
             elif (
-                outlines[i - 1].find("Atomic number out of range") > -1
-                or outlines[i - 1].find("basis sets are only available") > -1
+                "Atomic number out of range" in outlines[i]
+                or "basis sets are only available" in outlines[i]
             ):
                 errortype = "atomicbasiserror"
                 break
@@ -888,7 +888,7 @@ class qcorr:
                 # Convert to dictionary
                 cclib_data = cclib_data.__dict__.copy()
 
-        except ValueError:
+        except (ValueError, IndexError, AttributeError, StopIteration):
             termination = "other"
             errortype = "no_data"
 
@@ -899,6 +899,9 @@ class qcorr:
         # add parameters that might be missing from cclib (depends on the version)
         if errortype != "no_data":
             cclib_data = get_json_data(self, file, cclib_data)
+            metadata = cclib_data.get("metadata", {})
+            if not metadata.get("QM program") or not metadata.get("keywords line"):
+                termination, errortype = "other", "no_data"
 
         # this is just a "dirty hack" until cclib is updated to be compatible for print mini in ORCA
         if hasattr(cclib_data, "metadata"):

@@ -521,11 +521,11 @@ def _detect_qm_program(outlines):
     for i, line in enumerate(outlines):
         # Gaussian detection
         if line.strip() == "Cite this work as:":
-            qm_program = outlines[i + 1]
-            metadata["QM program"] = qm_program[1:-2]
+            qm_program = outlines[i + 1].strip().rstrip(',') if i + 1 < len(outlines) else "Gaussian"
+            metadata["QM program"] = qm_program or "Gaussian"
             
-            for j in range(i, i + 60):
-                if "**********" in outlines[j]:
+            for j in range(i, min(i + 60, len(outlines))):
+                if "**********" in outlines[j] and j + 2 < len(outlines):
                     run_date = outlines[j + 2].strip()
                     metadata["run date"] = run_date
                     break
@@ -533,8 +533,9 @@ def _detect_qm_program(outlines):
         
         # ORCA detection
         elif "* O   R   C   A *" in line:
-            for j in range(i, i + 100):
-                if "Program Version" in outlines[j].strip():
+            metadata["QM program"] = "ORCA"
+            for j in range(i, min(i + 100, len(outlines))):
+                if "Program Version" in outlines[j].strip() and len(outlines[j].split()) > 2:
                     version_program = "ORCA version " + outlines[j].split()[2]
                     metadata["QM program"] = version_program
                     break
@@ -554,7 +555,7 @@ def _extract_gaussian_keywords(outlines, i):
         str: Complete keywords line
     """
     keywords_line = ""
-    for j in range(i, i + 10):
+    for j in range(i, min(i + 10, len(outlines))):
         if "----------" in outlines[j]:
             break
         else:
@@ -614,8 +615,9 @@ def _extract_gaussian_metadata(cclib_data, outlines):
         
         # Extract number of processors
         elif "%nprocs" in line:
-            nprocs = int(line.strip().split("=")[-1])
-            cclib_data["metadata"]["processors"] = nprocs
+            match = re.search(r'%nprocs(?:shared)?\s*=\s*(\d+)', line, re.IGNORECASE)
+            if match:
+                cclib_data["metadata"]["processors"] = int(match.group(1))
         
         # Extract keywords line
         elif "#" in line and "keywords line" not in cclib_data["metadata"]:
@@ -625,10 +627,13 @@ def _extract_gaussian_metadata(cclib_data, outlines):
         
         # Basis set name
         elif line[1:15] == "Standard basis":
-            cclib_data["metadata"]["basis set"] = line.split()[2]
+            if len(line.split()) > 2:
+                cclib_data["metadata"]["basis set"] = line.split()[2]
         
         # Functional
         if not hasattr(cclib_data, "BOMD") and line[1:9] == "SCF Done":
+            if len(line.split()) < 3 or '(' not in line.split()[2] or ')' not in line.split()[2]:
+                continue
             t1 = line.split()[2]
             if t1 == "E(RHF)":
                 cclib_data["metadata"]["functional"] = "HF"
@@ -646,9 +651,11 @@ def _extract_gaussian_metadata(cclib_data, outlines):
                 5: "ultrafine",
                 7: "superfine",
             }
-            IRadAn = int(line.strip().split()[-3])
-            grid = grid_lookup[IRadAn]
-            cclib_data["metadata"]["grid type"] = grid
+            fields = line.strip().split()
+            if len(fields) >= 3 and fields[-3].isdigit():
+                grid = grid_lookup.get(int(fields[-3]))
+                if grid is not None:
+                    cclib_data["metadata"]["grid type"] = grid
         
         if "functional" in cclib_data["metadata"] and "grid type" in cclib_data["metadata"]:
             break
@@ -804,7 +811,7 @@ def _extract_orca_keywords(outlines, i):
         str: Complete keywords line
     """
     keywords_line = ""
-    for j in range(i, i + 100):
+    for j in range(i, min(i + 100, len(outlines))):
         if "*" in outlines[j]:
             break
         else:
@@ -824,8 +831,8 @@ def _parse_orca_keywords(keywords_line, cclib_data):
         if keyword.lower() in ["optts", 'neb-ts']:
             calc_type = "transition_state"
             break
-        if keyword.lower()[0:3] == 'pal':
-            cclib_data["metadata"]["processors"] = keyword[3]
+        if keyword.lower().startswith('pal') and keyword[3:].isdigit():
+            cclib_data["metadata"]["processors"] = keyword[3:]
     cclib_data["metadata"]["ground or transition state"] = calc_type
 
 
@@ -844,7 +851,10 @@ def _extract_orca_metadata(cclib_data, outlines):
     # Extract final energy
     for i in reversed(range(0, len(outlines))):
         if outlines[i][:25] == "FINAL SINGLE POINT ENERGY":
-            orca_e = float(outlines[i].split()[-1])
+            try:
+                orca_e = float(outlines[i].split()[-1])
+            except ValueError:
+                continue
             if not hasattr(cclib_data, "energy"):
                 cclib_data["energy"] = {}
             cclib_data["energy"]["final single point energy"] = cclib.parser.utils.convertor(
@@ -856,18 +866,16 @@ def _extract_orca_metadata(cclib_data, outlines):
     for i, line in enumerate(outlines):
         # Number of processors
         if "%pal" in line:
-            pal_line = ''
-            for j in range(i, i + 3):
-                if outlines[j][0] not in ['%', '!'] or "%pal" in outlines[j]:
-                    pal_line += outlines[j].rstrip("\n")[5:]
-            if 'nprocs' in pal_line:
-                nprocs = pal_line.strip().split()[2]
-                cclib_data["metadata"]["processors"] = nprocs
+            pal_line = ' '.join(outlines[i:i + 3])
+            match = re.search(r'\bnprocs\s+(\d+)', pal_line, re.IGNORECASE)
+            if match:
+                cclib_data["metadata"]["processors"] = match.group(1)
         
         # Memory
         elif '%maxcore' in line:
-            mem = int(line.strip().split()[3])
-            cclib_data["metadata"]["memory"] = f'{mem}MB'
+            match = re.search(r'%maxcore\s+(\d+)', line, re.IGNORECASE)
+            if match:
+                cclib_data["metadata"]["memory"] = f'{match.group(1)}MB'
         
         # Input line
         elif "!" in line:
@@ -934,16 +942,16 @@ def get_json_data(self, file, cclib_data):
     
     # Detect QM program
     metadata = _detect_qm_program(outlines)
-    if metadata:
-        cclib_data["metadata"] = metadata
+    cclib_data.setdefault("metadata", {}).update(metadata)
+    qm_program = cclib_data["metadata"].get("QM program", "").lower()
     
     # Process based on QM program
-    if cclib_data["metadata"]["QM program"].lower().find("gaussian") > -1:
+    if "gaussian" in qm_program:
         _extract_gaussian_metadata(cclib_data, outlines)
         _extract_gaussian_properties(cclib_data, outlines)
         _extract_gaussian_nmr(cclib_data, outlines)
     
-    elif cclib_data["metadata"]["QM program"].lower().find("orca") > -1:
+    elif "orca" in qm_program:
         _extract_orca_metadata(cclib_data, outlines)
     
     # Save to JSON if data exists
