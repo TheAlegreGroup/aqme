@@ -9,6 +9,7 @@ import pandas as pd
 import json
 import cclib
 import re
+from datetime import timedelta
 from pathlib import Path
 from aqme.utils import move_file, read_file, Logger
 import numpy as np
@@ -899,7 +900,11 @@ def _convert_and_save_json(cclib_data, file):
     def _convert_ndarrays(obj):
         """Recursively convert all numpy arrays to lists."""
         if isinstance(obj, np.ndarray):
-            return obj.tolist()
+            return _convert_ndarrays(obj.tolist())
+        elif isinstance(obj, np.generic):
+            return _convert_ndarrays(obj.item())
+        elif isinstance(obj, timedelta):
+            return obj.total_seconds()
         elif isinstance(obj, dict):
             return {k: _convert_ndarrays(v) for k, v in obj.items()}
         elif isinstance(obj, list):
