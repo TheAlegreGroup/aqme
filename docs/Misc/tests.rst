@@ -24,6 +24,12 @@ outside the source checkout. ``--artifacts PATH`` selects an artifact directory.
 CircleCI uses the same launcher. Absolute paths in legacy YAML fixtures are
 adapted only in the temporary copy so the fixtures work on Windows and Linux.
 
+Failed runs retain newly created or changed calculation logs and inputs in
+``failure-logs`` inside the artifact directory. Large files retain their last
+2 MiB. The launcher separates JUnit XML into ``test-results`` for CircleCI;
+coverage XML is an artifact, not a JUnit report. Native CREST failures also print
+the exit status and the last lines of the program output in the AQME log.
+
 For short feedback while editing code, select the fast regression tier:
 
 .. code-block:: shell
@@ -134,3 +140,50 @@ The native descriptor comparison retained identical HOMO values. Tests also
 compare energies, orbital values, IP and SASA across worker counts. These stage
 measurements do not imply the same acceleration for geometry optimization or
 an entire AQME workflow; use the profiling wrapper with representative inputs.
+
+Reviewing protocol changes in CI
+-------------------------------
+
+Check native calculation errors separately from numerical expectations. A
+changed conformer count can result from a chemistry-library update, a corrected
+energy window, or a filtering change. Keep geometry, charge, multiplicity,
+energy ordering, energy-window and clustering assertions when updating a
+deterministic count for the pinned environment. An absent output or an
+unconverged optimization needs investigation rather than a relaxed count.
+
+The review of CircleCI pipeline 970 (revision ``a23b4ba1``, 6 December 2026)
+found 539 passing tests and ten failures. All real FAMEX tests passed, including
+MACE, AIMNet2, xTB/tblite and the transition-state frequency calculation. CI pins
+the FAMEX and MACE versions used by that run to avoid silent protocol changes.
+
+.. list-table:: Findings from pipeline 970
+   :header-rows: 1
+
+   * - Failure group
+     - Finding and action
+   * - Three RDKit conformer counts
+     - With the same AQME code, seeds, Python 3.14.10 and NumPy 2.5.5, RDKit
+       2025.09.1 gave 30, 9 and 5; the pinned 2026.09.3 gave 28, 11 and 4.
+       Updated exact expectations and retained chemistry/energy checks.
+       Changing the energy window to 50 did not change these current counts.
+   * - Frozen-atom filtering mock
+     - Added the explicit CSEARCH energy window to the mock and checked that
+       it reaches the filtering function.
+   * - Rotatable bonds in butane/pentane
+     - The same explicit-hydrogen molecules give three/four with RDKit
+       2025.09.1 and one/two internal rotors with 2026.09.3; updated expectations.
+   * - Existing CSEARCH output folder
+     - Assert that earlier files survive and that the current run uses a fresh
+       folder containing only its own results.
+   * - Propane XYZ fixture
+     - Replaced the invalid hydrogen placement with seeded RDKit geometry;
+       native tblite converged in two BFGS steps in a local check. The strict
+       FAMEX convergence requirement remains in force.
+   * - Three CREST NCI calculations
+     - Real native failures, not demonstrated protocol differences. Failure
+       logs are retained for diagnosis on the next Linux CI run.
+
+The review also corrected the CMIN integration test to read the filtered SDF
+and ``All_confs`` separately and check that selected energies belong to the
+optimized ensemble. The empty-conformer regression now expects failed rows to
+be excluded from the final QDESCP CSV, matching the documented workflow.

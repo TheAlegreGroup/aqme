@@ -55,8 +55,8 @@ jobs:
           pip install ase==3.28.0
 
           # install dependencies of FAMEX for CMIN
-          pip install famex
-          pip install mace-torch
+          pip install famex==0.5.0
+          pip install mace-torch==0.3.17
 
           # install additional test/domain dependencies
           pip install racerts
@@ -81,7 +81,7 @@ jobs:
       - store_artifacts:
           path: /tmp/aqme-mutation-artifacts
       - store_test_results:
-          path: /tmp/aqme-test-artifacts
+          path: /tmp/aqme-test-artifacts/test-results
       - store_artifacts:
           path: /tmp/aqme-test-artifacts
       - persist_to_workspace:

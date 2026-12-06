@@ -18,6 +18,20 @@ from aqme.filter import geom_filter,cluster_conformers
 from rdkit.Chem import rdMolTransforms
 
 
+def _log_crest_failure(log, output_file, error):
+    """Expose the native failure instead of replacing it with generic advice."""
+    status = getattr(error, 'returncode', None)
+    log.write(f"\nx  CREST command failed{f' with exit code {status}' if status is not None else ''}. Output: {output_file}")
+    try:
+        with Path(output_file).open('rb') as handle:
+            handle.seek(max(0, Path(output_file).stat().st_size - 8192))
+            tail = handle.read().decode('utf-8', errors='replace').splitlines()[-25:]
+        if tail:
+            log.write('\n'.join(tail))
+    except OSError:
+        log.write(str(error))
+
+
 def atompairs(mol, atom1, atom2, constraints):
     """Find non-constrained atom pairs with specific elements and their distances.
     
@@ -410,7 +424,8 @@ def xtb_opt_main(
             run_command(command, f"/{dat_dir}/{name_no_path}.out")
             natoms = open("crest_best.xyz").readlines()[0].strip()
             return natoms, True
-        except (OSError, subprocess.CalledProcessError):
+        except (OSError, subprocess.CalledProcessError) as exc:
+            _log_crest_failure(self.args.log, f"/{dat_dir}/{name_no_path}.out", exc)
             self.args.log.write(
                 "\nx  CREST optimization failed! This might be caused by different reasons:\n"
                 "   1) In metal complexes: using metal complexes without specifying any kind of template "
@@ -431,7 +446,8 @@ def xtb_opt_main(
                     run_command(const_command, f"/{dat_dir}/{name_no_path}.out")
                     natoms = open("crest_best.xyz").readlines()[0].strip()
                     return natoms, True
-                except (OSError, subprocess.CalledProcessError):
+                except (OSError, subprocess.CalledProcessError) as exc:
+                    _log_crest_failure(self.args.log, f"/{dat_dir}/{name_no_path}.out", exc)
                     self.args.log.write(
                         "\nx  CREST optimization failed again even with --noreftopo! "
                         "Contact the administrators to check this issue in more detail.\n"
@@ -444,7 +460,8 @@ def xtb_opt_main(
                 run_command(command, f"/{dat_dir}/{name_no_path}.out")
                 natoms = open("crest_best.xyz").readlines()[0].strip()
                 return natoms, True
-            except (OSError, subprocess.CalledProcessError):
+            except (OSError, subprocess.CalledProcessError) as exc:
+                _log_crest_failure(self.args.log, f"/{dat_dir}/{name_no_path}.out", exc)
                 self.args.log.write(
                     "\nx  CREST optimization failed again even with stacksize=\"4GB\"! "
                     "Contact the administrators to check this issue in more detail.\n"

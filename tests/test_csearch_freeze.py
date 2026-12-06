@@ -121,13 +121,13 @@ def test_log_racerts_citation_writes_additional_reference():
 
 def test_select_conformers_force_filters_applies_filters_even_with_no_ff(monkeypatch):
     app = csearch.__new__(csearch)
-    app.args = SimpleNamespace(log=FakeLog())
+    app.args = SimpleNamespace(log=FakeLog(), ewin_csearch=5.0)
     outmols = [object(), object()]
     cenergy = [1.0, 0.0]
     called = {}
 
-    def fake_conformer_filters(self, sorted_all_cids, cenergy_in, outmols_in, force_full_filters=False):
-        called["value"] = (sorted_all_cids, cenergy_in, outmols_in, force_full_filters)
+    def fake_conformer_filters(self, sorted_all_cids, cenergy_in, outmols_in, force_full_filters=False, energy_window=None):
+        called["value"] = (sorted_all_cids, cenergy_in, outmols_in, force_full_filters, energy_window)
         return [1, 0]
 
     monkeypatch.setattr("aqme.csearch.base.conformer_filters", fake_conformer_filters)
@@ -139,6 +139,7 @@ def test_select_conformers_force_filters_applies_filters_even_with_no_ff(monkeyp
     assert selected == [1, 0]
     assert called["value"][0] == [1, 0]
     assert called["value"][3] is True
+    assert called["value"][4] == 5.0
 
 
 def test_copy_racerts_atom_maps_preserves_original_mapping():

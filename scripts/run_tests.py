@@ -9,6 +9,38 @@ import sys
 import tempfile
 
 
+DIAGNOSTIC_SUFFIXES = {".out", ".log", ".dat", ".xyz", ".inp"}
+
+
+def diagnostic_snapshot(workspace):
+    snapshot = {}
+    for path in workspace.rglob('*'):
+        try:
+            if path.is_file() and path.suffix.lower() in DIAGNOSTIC_SUFFIXES:
+                stat = path.stat()
+                snapshot[path.relative_to(workspace)] = (stat.st_size, stat.st_mtime_ns)
+        except OSError:
+            continue
+    return snapshot
+
+
+def save_failure_diagnostics(workspace, artifacts, before):
+    """Keep changed calculation logs and inputs before removing a failed run."""
+    for relative, signature in diagnostic_snapshot(workspace).items():
+        if before.get(relative) == signature:
+            continue
+        source = workspace / relative
+        target = artifacts / 'failure-logs' / relative
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with source.open('rb') as handle:
+                # Tail large trajectories/logs so CI artifacts remain bounded.
+                handle.seek(max(0, source.stat().st_size - 2 * 1024 * 1024))
+                target.write_bytes(handle.read())
+        except OSError as exc:
+            print(f"Could not preserve diagnostic {relative}: {exc}")
+
+
 def stage_workspace(project_root, workspace):
     for folder in ("aqme", "tests", "Example_workflows", "scripts", "environment"):
         source = project_root / folder
@@ -42,6 +74,9 @@ def run(pytest_args, artifacts, project_root=None, tier="all"):
         # Relative coverage paths remain valid after the temporary checkout is removed.
         coverage_config = workspace / ".coveragerc"
         coverage_config.write_text("[run]\nrelative_files = True\nsource = aqme\n", encoding="utf-8")
+        before = diagnostic_snapshot(workspace)
+        junit_report = artifacts / 'junit.xml'
+        junit_report.unlink(missing_ok=True)
         command = [sys.executable, "-m", "pytest", "-o", f"cache_dir={workspace / '.pytest_cache'}",
                    "--basetemp", str(workspace / "pytest-tmp"),
                    f"--junitxml={artifacts / 'junit.xml'}", *pytest_args]
@@ -50,6 +85,13 @@ def run(pytest_args, artifacts, project_root=None, tier="all"):
         if any(arg.startswith("--cov") for arg in pytest_args):
             command += [f"--cov-config={coverage_config}", f"--cov-report=xml:{artifacts / 'coverage.xml'}"]
         result = subprocess.run(command, cwd=workspace, env=env)
+        if result.returncode:
+            save_failure_diagnostics(workspace, artifacts, before)
+        # CircleCI must receive only JUnit XML, separately from coverage.xml.
+        if junit_report.exists():
+            junit_dir = artifacts / 'test-results'
+            junit_dir.mkdir(exist_ok=True)
+            shutil.copy2(junit_report, junit_dir / 'junit.xml')
     print(f"Test artifacts: {artifacts}")
     return result.returncode
 

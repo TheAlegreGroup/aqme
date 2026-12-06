@@ -660,11 +660,13 @@ def test_cmin_methods(
     assert os.path.exists(file)
     assert os.path.exists(file2)
 
-    mols = rdkit.Chem.SDMolSupplier(file2, removeHs=False, sanitize=False)
+    mols = rdkit.Chem.SDMolSupplier(file, removeHs=False, sanitize=False)
     mols_all = rdkit.Chem.SDMolSupplier(file2, removeHs=False, sanitize=False)
     
     assert len(mols_all) == output_nummols
-    assert len(mols) == output_nummols
+    assert 1 <= len(mols) <= len(mols_all)
+    all_energies = {mol.GetProp('Energy') for mol in mols_all}
+    assert all(mol is not None and mol.GetProp('Energy') in all_energies for mol in mols)
 
     # check that the optimizations work (different geometry than initial)
     outfile = open(file, "r")

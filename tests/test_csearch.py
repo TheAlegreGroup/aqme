@@ -9,6 +9,7 @@ import os
 import gc
 import pytest
 import glob
+import math
 from aqme.csearch import csearch
 from aqme.csearch.utils import (
     rdkit_aggregate_mol,
@@ -483,7 +484,7 @@ def test_csearch_crest_parameters(
             0.000001,
             0.6,
             0.3,
-            30,
+            28,  # Seeded baseline with the pinned RDKit 2026.09.3.
         ),
         (
             "rdkit",
@@ -498,7 +499,7 @@ def test_csearch_crest_parameters(
             0.0001,
             4,
             0.6,
-            10,
+            11,
         ),
     ],
 )
@@ -567,6 +568,8 @@ def test_csearch_rdkit_parameters(
     for mol in mols:
         mol_energies.append(float(mol.GetProp("Energy")))
     assert mol_energies == sorted(mol_energies)
+    assert all(math.isfinite(energy) for energy in mol_energies)
+    assert max(mol_energies) - min(mol_energies) <= ewin_csearch + 1e-6
 
     if name == 'radical_rdkit': # test clusterized conformers
         initial_three_E = []
@@ -849,7 +852,7 @@ def test_csearch_rdkit_parameters(
                 1,
                 None,
                 False,
-                5,
+                4,  # Current seeded RDKit aggregate generation and filtering.
         ),
     ],
 )

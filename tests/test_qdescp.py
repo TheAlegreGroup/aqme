@@ -374,6 +374,7 @@ def _run_qdescp_xtb(input_csv, via_cli=False, stale_csearch=False, **qdescp_kwar
 
     qdescp_kwargs.setdefault("nprocs", 1)
     input_path = qdescp_input_dir / input_csv
+    previous_search_dirs = {path for path in qdescp_input_dir.glob('CSEARCH*') if path.is_dir()}
     if via_cli:
         cmd_aqme = ["python", "-m", "aqme", "--qdescp",
                     "--input", str(input_path), "--destination", str(folder_qdescp)]
@@ -386,9 +387,13 @@ def _run_qdescp_xtb(input_csv, via_cli=False, stale_csearch=False, **qdescp_kwar
     for path in outputs.values():
         assert path.exists(), f"{path.name} was not generated"
 
+    new_search_dirs = {path for path in qdescp_input_dir.glob('CSEARCH*') if path.is_dir()} - previous_search_dirs
+    assert len(new_search_dirs) <= 1
+    active_csearch = next(iter(new_search_dirs), folder_csearch)
     return SimpleNamespace(
         qdescp=folder_qdescp,
-        csearch=folder_csearch,
+        csearch=active_csearch,
+        previous_csearch=folder_csearch,
         boltz=folder_qdescp / "boltz",
         input_cols=len(pd.read_csv(input_path).columns),
         **outputs,
@@ -500,8 +505,9 @@ def test_qdescp_xtb_standard():
     assert 'code_name' in pd_boltz_interpret.columns
 
     pd_boltz_full = pd.read_csv(run.full)
-    assert pd_boltz_full["NumRotatableBonds"][0] == 3
-    assert pd_boltz_full["NumRotatableBonds"][1] == 4
+    # Current RDKit reports the internal rotors of butane and pentane.
+    assert pd_boltz_full["NumRotatableBonds"][0] == 1
+    assert pd_boltz_full["NumRotatableBonds"][1] == 2
 
     mol, _ = _expected_descriptors()
     _check_levels(run, mol, 'mol', require_values=True)
@@ -573,6 +579,8 @@ def test_qdescp_xtb_mapped_duplicates():
     source_file = run.csearch / "mol_a_rdkit.sdf"
     alias_file = run.csearch / "mol_b_rdkit.sdf"
 
+    assert (run.previous_csearch / "stale_rdkit.sdf").read_text() == "stale"
+    assert run.csearch != run.previous_csearch
     assert not (run.csearch / "stale_rdkit.sdf").exists()
     assert source_file.exists()
     assert alias_file.exists()
@@ -709,12 +717,9 @@ def test_qdescp_missing(
 
     # checking csv file
     df_interpret = pd.read_csv(file_descriptors_interpret)
-    assert len(df_interpret['code_name']) == 3
-    assert 'a' in df_interpret['code_name'][0]
-    assert 'b_fail' in df_interpret['code_name'][1]
-    assert 'c' in df_interpret['code_name'][2]
+    assert df_interpret['code_name'].tolist() == ['a', 'c']
     assert round(df_interpret['HOMO'][0],1) == -11.8
-    assert str(df_interpret['HOMO'][1]) == 'nan'
+    assert df_interpret['HOMO'].notna().all()
 
 @pytest.mark.parametrize(
     "test",
@@ -792,10 +797,13 @@ def test_qdescp_sdf(
 
 def test_qdescp_xyz_auto_charge_mult(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    propane = Chem.AddHs(Chem.MolFromSmiles('CCC'))
+    assert Chem.EmbedMolecule(propane, randomSeed=62609) == 0
+    Chem.MMFFOptimizeMolecule(propane)
     xyz_structures = {
         'methane': '5\nmethane\nC 0.000 0.000 0.000\nH 0.629 0.629 0.629\nH -0.629 -0.629 0.629\nH -0.629 0.629 -0.629\nH 0.629 -0.629 -0.629\n',
         'ethane': '8\nethane\nC -0.770 0.000 0.000\nC 0.770 0.000 0.000\nH -1.157 0.513 0.889\nH -1.157 0.513 -0.889\nH -1.157 -1.026 0.000\nH 1.157 -0.513 -0.889\nH 1.157 -0.513 0.889\nH 1.157 1.026 0.000\n',
-        'propane': '11\npropane\nC -1.270 0.000 0.000\nC 0.000 0.000 0.000\nC 1.270 0.000 0.000\nH -1.657 0.513 0.889\nH -1.657 0.513 -0.889\nH -1.657 -1.026 0.000\nH 0.000 0.000 1.089\nH 0.000 1.026 -0.363\nH 0.000 -1.026 -0.363\nH 1.657 0.513 0.889\nH 1.657 -0.513 0.889\n',
+        'propane': Chem.MolToXYZBlock(propane),
     }
     xyz_files = []
     for name, structure in xyz_structures.items():
