@@ -13,6 +13,8 @@
 ## Documentation  
 Full documentation with installation instructions, technical details and examples can be found in [Read the Docs](https://aqme.readthedocs.io).  
 
+For constraints and atomic descriptors, see [atom numbering and mapped hydrogens](docs/Quickstart/atom_numbering.rst). Numeric QDESCP selections identify atom-map labels, including explicit H atoms such as `C(O[H:1])(C)`.
+
 Don't miss out the latest hands-on tutorials from our [YouTube channel](https://www.youtube.com/channel/UCHRqI8N61bYxWV9BjbUI4Xw)!  
 
 ## Recommended installation

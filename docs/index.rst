@@ -74,6 +74,7 @@ Please report any bugs or missing details at the mailing list or open an issue a
    Quickstart/requirements
    Quickstart/basic
    Quickstart/defaults
+   Quickstart/atom_numbering
    Misc/tests
    Misc/features
 

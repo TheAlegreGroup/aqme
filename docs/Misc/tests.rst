@@ -51,6 +51,14 @@ Bin 2 runs every other test, keeping the existing module and case order.
 Tests run sequentially within each container, in a private temporary workspace.
 The mutation smoke check runs once, in bin 2.
 
+Atom identity regressions cover CSEARCH, CMIN, QDESCP, QPREP and QCORR, including
+numbered hydrogens such as ``C(O[H:1])(C)``. Native checks verify the installed
+RacerTS convention, FAMEX/ASE frozen positions, xTB descriptor indices and CREST
+map preservation. See :doc:`../Quickstart/atom_numbering` for the conventions.
+The mutation smoke check deliberately shifts atom/conformer indices, drops H
+maps, truncates large SDF labels and changes backend dictionary ordering. Each
+fault must produce assertion failures, rather than a collection/setup error.
+
 The assignment is calculated from pytest's collected test IDs, so new tests are
 included automatically. New CSEARCH cases use a small default timing estimate;
 update ``CSEARCH_TIMINGS`` in ``scripts/ci_bins.py`` when new slow cases or

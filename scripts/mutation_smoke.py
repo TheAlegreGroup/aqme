@@ -17,6 +17,29 @@ MUTATIONS = (
      "vars(options).update(var_dict)", "tests/test_option_isolation.py::test_default_lists_are_independent_across_calls"),
     ("unsorted_energy", "aqme/utils.py", "ranked = sorted(zip(energies, valid_mols), key=lambda item: item[0])",
      "ranked = list(zip(energies, valid_mols))", "tests/test_qprep_energy_selection.py::test_unsorted_records_are_selected_by_energy_with_stable_ties"),
+    ("descriptor_atom_offset", "aqme/qdescp_utils.py", "idx_xtb = atom_idx", "idx_xtb = atom_idx + 1",
+     "tests/test_atom_identity_boundaries.py::test_numbered_hydrogen_survives_smiles_and_descriptor_assignment"),
+    ("racer_atom_offset", "aqme/csearch/utils.py", "reacting_atoms.append(atom_idx - 1)", "reacting_atoms.append(atom_idx)",
+     "tests/test_atom_identity_boundaries.py::test_xyz_freeze_resolves_to_zero_based_atom_identity"),
+    ("conformer_record_offset", "aqme/qdescp.py", "conf_idx = extract_conf_index(conf_name) - 1",
+     "conf_idx = extract_conf_index(conf_name)",
+     "tests/test_atom_identity_boundaries.py::test_qdescp_one_based_conformer_names_keep_bonds_maps_and_properties"),
+    ("crest_atom_offset", "aqme/csearch/crest.py",
+     'content += ",".join(str(int(val) + 1) for val in constraint[:n_indices])',
+     'content += ",".join(str(int(val)) for val in constraint[:n_indices])',
+     "tests/test_atom_identity_boundaries.py::test_crest_writer_converts_all_constraint_types_exactly_once"),
+    ("sdf_map_truncation", "aqme/atom_indices.py", "writer.SetForceV3000(True)", "writer.SetForceV3000(False)",
+     "tests/test_atom_identity_boundaries.py::test_sdf_serialization_does_not_truncate_large_user_labels"),
+    ("backend_dictionary_order", "aqme/atom_indices.py", "return [values[index] for index in range(1, n_atoms + 1)]",
+     "return list(values.values())",
+     "tests/test_atom_identity_boundaries.py::test_morfeus_dictionary_order_cannot_shift_atomic_descriptors"),
+    ("shared_conformer_constraints", "aqme/cmin.py",
+     "task_constraints = [self._build_famex_constraints(task[0]) for task in tasks[1:]]",
+     "task_constraints = [constraints for task in tasks[1:]]",
+     "tests/test_atom_identity_boundaries.py::test_cmin_resolves_each_record_before_scheduling_workers"),
+    ("mapped_hydrogen_removal", "aqme/csearch/crest.py",
+     "params.removeHs = False\n    fragments = []", "params.removeHs = True\n    fragments = []",
+     "tests/test_atom_identity_boundaries.py::test_crest_aggregate_keeps_h_labels_and_all_constraints"),
 )
 
 
@@ -50,11 +73,11 @@ def run(artifacts):
         for name, relative, before, after, target in MUTATIONS:
             source = workspace / relative
             original = source.read_bytes()
-            text = original.decode("utf-8")
+            text = source.read_text(encoding="utf-8")
             if text.count(before) != 1:
                 raise ValueError(f"Mutation {name} no longer matches exactly one source location")
             try:
-                source.write_text(text.replace(before, after), encoding="utf-8")
+                source.write_text(text.replace(before, after), encoding="utf-8", newline="\n")
                 code, failures, errors = check(name, [target])
                 killed = code == 1 and failures > 0 and errors == 0
                 results.append({"mutation": name, "detected": killed})
