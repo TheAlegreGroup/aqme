@@ -8,6 +8,7 @@ import glob
 import pandas as pd
 import json
 import cclib
+import re
 from pathlib import Path
 from aqme.utils import move_file, read_file, Logger
 import numpy as np
@@ -570,15 +571,16 @@ def _parse_gaussian_keywords(keywords_line, cclib_data):
     """
     qm_solv, qm_disp = "gas_phase", "none"
     calc_type = "ground_state"
-    calcfc_found, ts_found = False, False
+    # TS/QST requests define the stationary point; Hessian initialization
+    # (CalcFC, ReadFC, etc.) is independent of that choice.
+    ts_found = False
+    for match in re.finditer(r"\bopt\b\s*(?:=\s*)?(?:\(([^)]*)\)|([a-z0-9]+))?", keywords_line.lower()):
+        options = match.group(1) or match.group(2) or ""
+        if any(option.strip() in {'ts', 'qst2', 'qst3'} for option in options.split(',')):
+            ts_found = True
     
     for keyword in keywords_line.split():
-        if keyword.lower().find("opt") > -1:
-            if keyword.lower().find("calcfc") > -1:
-                calcfc_found = True
-            if keyword.lower().find("ts") > -1:
-                ts_found = True
-        elif keyword.lower().startswith("scrf"):
+        if keyword.lower().startswith("scrf"):
             qm_solv = keyword
         elif keyword.lower().startswith("emp"):
             qm_disp = keyword
@@ -587,7 +589,7 @@ def _parse_gaussian_keywords(keywords_line, cclib_data):
         elif keyword == 'genecp' or 'genecp' in keyword.split('/'):
             cclib_data["metadata"]["basis set"] = 'genecp'
     
-    if calcfc_found and ts_found:
+    if ts_found:
         calc_type = "transition_state"
     
     cclib_data["metadata"]["solvation"] = qm_solv
