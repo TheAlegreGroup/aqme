@@ -723,6 +723,20 @@ class qdescp:
         return destination
 
 
+    def _new_workflow_directory(self, destination):
+        """Reserve a fresh output directory without deleting earlier work."""
+        destination = Path(destination)
+        candidate = destination
+        index = 1
+        while True:
+            try:
+                candidate.mkdir(parents=True)
+                return candidate
+            except FileExistsError:
+                candidate = destination.with_name(f"{destination.name}_{index}")
+                index += 1
+
+
     def _prepare_multi_smiles_groups(self, input_csv, destination, smiles_groups):
         """Write one single-SMILES CSV per SMILES_<name> column.
 
@@ -755,10 +769,7 @@ class qdescp:
                     f'corresponding SMILES (missing for: {", ".join(missing)}).'
                 )
 
-            group_dest = Path(destination).joinpath(suffix)
-            if group_dest.exists():
-                shutil.rmtree(group_dest)
-            group_dest.mkdir(parents=True)
+            group_dest = self._new_workflow_directory(Path(destination) / suffix)
 
             key_to_code, group_rows, row_codes = {}, [], []
             for _, row in df_input.iterrows():
@@ -817,9 +828,9 @@ class qdescp:
         groups = self._prepare_multi_smiles_groups(input_csv, destination, smiles_groups)
 
         # 1. generate the structures of each SMILES column
-        csearch_root = self._default_csearch_destination(destination)
-        if csearch_root.exists():
-            shutil.rmtree(csearch_root)
+        csearch_root = self._new_workflow_directory(
+            self._default_csearch_destination(destination)
+        )
         for group in groups:
             self.args.log.write(f"\n   ----- CSEARCH for {group['column']} -----")
             group['files'] = self.initial_csearch_run(
@@ -941,8 +952,7 @@ class qdescp:
         if destination_csearch is None:
             destination_csearch = self._default_csearch_destination(destination)
 
-        if destination_csearch.exists():
-            shutil.rmtree(destination_csearch)
+        destination_csearch = self._new_workflow_directory(destination_csearch)
 
         csearch_kwargs = {
             "program": "rdkit",

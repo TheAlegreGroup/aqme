@@ -14,6 +14,7 @@ import glob
 import yaml
 import ast
 import contextlib
+import tempfile
 from pathlib import Path
 from rdkit.Chem.rdMolAlign import GetBestRMS, AlignMol
 from rdkit.Chem.rdmolops import RemoveHs
@@ -1211,64 +1212,48 @@ def expand_aromatic_constraints(aromatic_int, map_to_idx, log=None):
 
 
 def load_sdf(input_file, keep_xyz=False):
-    """Load molecules from SDF file with error recovery.
-    
-    Attempts to load SDF file. If loading fails (e.g., from GaussView),
-    uses OpenBabel to repair the file. If that fails, converts via XYZ.
-    
-    Args:
-        input_file (str): Path to SDF file
-        keep_xyz (bool): Keep XYZ input
-    
-    Returns:
-        list: RDKit molecule objects with hydrogens preserved
+    """Read an SDF, repairing temporary copies without changing the source.
+
+    If requested, an XYZ recovery file is kept beside the source under a
+    unique name. Existing SDF and XYZ files are never overwritten.
     """
-    supplier = Chem.SDMolSupplier(input_file, removeHs=False)
-    mols = [mol for mol in supplier]
-    # IMPORTANT: release file handle
-    del supplier
-    
-    # Some software don't generate valid mol objects (e.g., GaussView)
-    if any(m is None for m in mols):
-        # Try repairing with OpenBabel
-        command_sdf = [
-            "obabel",
-            "-isdf",
-            f"{input_file}",
-            "-osdf",
-            f"-O{input_file}",
-        ]
-        subprocess.run(
-            command_sdf,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        
-        supplier = Chem.SDMolSupplier(input_file, removeHs=False)
-        mols = [mol for mol in supplier]
-        # IMPORTANT: release file handle
-        del supplier
-        
-        # Transform invalid SDF files created with GaussView
-        if any(m is None for m in mols):
-            xyz_file = input_file.replace('.sdf', '.xyz')
-            command_xyz = [
-                "obabel",
-                "-isdf",
-                f"{input_file}",
-                "-oxyz",
-                f"-O{xyz_file}",
-            ]
-            subprocess.run(
-                command_xyz,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            
-            mols = [Chem.rdmolfiles.MolFromXYZFile(xyz_file)]
-            if not keep_xyz:
-                os.remove(xyz_file)
-    
+    input_file = Path(input_file)
+
+    def read_mols(path):
+        supplier = Chem.SDMolSupplier(str(path), removeHs=False)
+        mols = list(supplier)
+        del supplier  # Release the file handle before temporary cleanup on Windows.
+        return mols
+
+    mols = read_mols(input_file)
+    if not any(mol is None for mol in mols):
+        return mols
+
+    with tempfile.TemporaryDirectory(prefix="aqme-sdf-recovery-") as temp_dir:
+        repaired = Path(temp_dir) / "repaired.sdf"
+        xyz_file = Path(temp_dir) / "recovered.xyz"
+        for output, fmt in [(repaired, "sdf"), (xyz_file, "xyz")]:
+            try:
+                subprocess.run(
+                    ["obabel", "-isdf", str(input_file), f"-o{fmt}", f"-O{output}"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=True,
+                )
+                if fmt == "sdf":
+                    recovered = read_mols(output)
+                else:
+                    recovered = [Chem.rdmolfiles.MolFromXYZFile(str(output))]
+            except (OSError, ValueError, subprocess.CalledProcessError):
+                continue
+            if recovered and all(mol is not None for mol in recovered):
+                if fmt == "xyz" and keep_xyz:
+                    with tempfile.NamedTemporaryFile(
+                        prefix=f"{input_file.stem}_recovered_", suffix=".xyz",
+                        dir=input_file.parent, delete=False,
+                    ) as kept:
+                        kept.write(xyz_file.read_bytes())
+                return recovered
     return mols
 
 
