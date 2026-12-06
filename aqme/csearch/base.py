@@ -211,6 +211,7 @@ from aqme.atom_indices import (
     atom_map_to_index, copy_atom_identity, refresh_atom_map_metadata, write_mapped_sdf,
 )
 from aqme.csearch.templates import check_metal_neigh, template_embed
+from aqme.charge import resolve_charge_mult
 from aqme.utils import (
     check_crest,
     check_dependencies,
@@ -752,6 +753,7 @@ class csearch:
                 )
 
             # Setup for conformer generation
+            charge, mult = resolve_charge_mult(charge, mult, mol)
             self._setup_output_directory()
             if self._should_use_racerts():
                 self._run_racerts_sampling(
@@ -1310,7 +1312,9 @@ class csearch:
         reacting_atoms = resolve_racerts_reacting_atoms(
             self.args, mol, input_path, self.args.log
         )
-        charge = resolve_racerts_charge(self.args, mol, input_path, self.args.log)
+        if charge is None:
+            charge = resolve_racerts_charge(self.args, mol, input_path, self.args.log)
+        charge, mult = resolve_charge_mult(charge, mult, mol)
 
         if not reacting_atoms:
             self._error_exit("The --freeze option requires at least one atom index.")

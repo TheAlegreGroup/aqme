@@ -945,29 +945,10 @@ def read_xyz_charge_mult(file):
             - charge_xyz (int): Molecular charge (default: 0)
             - mult_xyz (int): Spin multiplicity (default: 1)
     """
-    charge_xyz, mult_xyz = None, None
-    
-    with open(file, "r") as F:
-        lines = F.readlines()
-    
-    for line in lines:
-        for keyword in line.strip().split():
-            if keyword.lower().find("charge=") > -1:
-                charge_xyz = int(keyword.split("=")[1])
-            elif keyword.lower().find("mult=") > -1:
-                mult_xyz = int(keyword.split("=")[1])
-            
-            # Exit early if both found
-            if charge_xyz is not None and mult_xyz is not None:
-                break
-    
-    # Set defaults if not found
-    if charge_xyz is None:
-        charge_xyz = 0
-    if mult_xyz is None:
-        mult_xyz = 1
-
-    return charge_xyz, mult_xyz
+    from aqme.charge import xyz_charge_mult
+    with open(file, "r") as handle:
+        handle.readline()
+        return xyz_charge_mult(handle.readline())
 
 
 def get_input_extension(input_file):
@@ -1160,10 +1141,9 @@ def _load_mols_for_csearch(input_file, args, keep_xyz):
         IDs = _generate_default_ids(input_file, len(suppl))
     
     # Determine charges
-    charges = _calculate_charges_from_mols(mols, args) if len(charges) == 0 else charges
-    
-    # Determine multiplicities
-    mults = _calculate_mults_from_mols(mols, args) if len(mults) == 0 else mults
+    from aqme.charge import resolve_charge_mult
+    states = [resolve_charge_mult(args.charge, args.mult, mol) for mol in mols]
+    charges, mults = ([state[index] for state in states] for index in (0, 1))
     
     return suppl, charges, mults, IDs
 

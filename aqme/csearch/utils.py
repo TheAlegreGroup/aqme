@@ -29,6 +29,7 @@ from aqme.utils import (
 )
 from aqme.csearch.crest import nci_ts_mol
 from aqme.atom_indices import integer_index, refresh_atom_map_metadata
+from aqme.charge import resolve_charge_mult
 
 
 def _strip_atom_maps_from_smiles(smiles):
@@ -446,8 +447,8 @@ def generate_mol_from_csv(args, csv_smiles, index, column_index):
         return default_value
 
     # Get molecule properties with fallbacks to defaults
-    charge = get_csv_value("charge", charge)
-    mult = get_csv_value("mult", mult)
+    charge = args.charge if args.charge is not None else get_csv_value("charge", None)
+    mult = args.mult if args.mult is not None else get_csv_value("mult", None)
     complex_type = get_csv_value("complex_type", complex_type)
     sample = get_csv_value("sample", sample)
 
@@ -758,6 +759,8 @@ def resolve_racerts_charge(args, mol, input_file, log):
     input_ext = get_input_extension(input_file)
 
     if input_ext == "sdf":
+        if mol is not None and hasattr(mol, 'HasProp'):
+            return resolve_charge_mult(mol=mol)[0]
         _, charges, _ = _extract_sdf_properties(input_file)
         if not charges:
             log.write(
@@ -778,6 +781,8 @@ def resolve_racerts_charge(args, mol, input_file, log):
             return 0
 
     if input_ext == "xyz":
+        if Path(input_file).is_file():
+            return read_xyz_charge_mult(input_file)[0]
         log.write(
             "\nx  XYZ input does not store a reliable charge. "
             "It is recommended to set --charge explicitly. "
