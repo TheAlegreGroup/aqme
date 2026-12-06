@@ -553,7 +553,7 @@ class qprep:
             str: Formatted tail section
         """
         if self.args.program.lower() != "gaussian":
-            return ""
+            return self.args.qm_end or ""
             
         parts = []
         modifysph_line = ""
@@ -678,7 +678,7 @@ class qprep:
             f.write(header)
             f.write("\n")
             f.write(coords)
-            f.write("\n*" if self.args.program.lower() == "orca" else "\n\n")
+            f.write(("\n*\n" if tail else "\n*") if self.args.program.lower() == "orca" else "\n\n")
             f.write(tail)
             f.write("\n\n")
             
