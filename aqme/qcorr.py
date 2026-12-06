@@ -253,7 +253,8 @@ class qcorr:
         destination_json = destination.joinpath("json_files/")
         move_file(destination_json, self.args.w_dir_main, file_name + ".json")
 
-        if errortype == "none":
+        if termination == "normal" and errortype == "none":
+            self._record_accepted_calculation(duplicate_data, cclib_data, file_name)
             destination_success_json = destination_json
 
         return destination_success_json
@@ -464,15 +465,15 @@ class qcorr:
         dup_off = None
 
         if errortype == "none":
-            errortype, dup_off = self._check_for_duplicates(
-                duplicate_data, cclib_data, errortype, file_name
-            )
-
-        if errortype == "none":
             errortype = self._analyze_imaginary_frequencies(
                 duplicate_data, cclib_data, atom_types, file_name, cartesians
             )
             errortype = self._detect_freq_convergence_issues(cclib_data, errortype)
+
+        if errortype == "none":
+            errortype, dup_off = self._check_for_duplicates(
+                duplicate_data, cclib_data, errortype, file_name
+            )
 
         if errortype in ["extra_imag_freq", "freq_no_conv", "linear_mol_wrong"]:
             cartesians, cclib_data = self._apply_frequency_fixes(
@@ -490,7 +491,10 @@ class qcorr:
 
         if os.path.exists(destination_json):
             previous_success = glob.glob(f"{destination_json}/*.json")
+            known_files = {Path(file).stem for file in duplicate_data["File"]}
             for previous_json in previous_success:
+                if Path(previous_json).stem in known_files:
+                    continue
                 with open(previous_json) as json_file:
                     cclib_data_json = json.load(json_file)
                 E_json, H_json, G_json, ro_json, _ = get_cclib_params(cclib_data_json, errortype)
@@ -499,6 +503,7 @@ class qcorr:
                 duplicate_data["Enthalpies"].append(H_json)
                 duplicate_data["Gibbs"].append(G_json)
                 duplicate_data["RO_constant"].append(ro_json)
+                known_files.add(Path(previous_json).stem)
 
         return duplicate_data
 
@@ -526,19 +531,20 @@ class qcorr:
                         dup_off = duplicate_data["File"][i]
                         break
 
-        # Store this calculation's data only if it's not a duplicate
-        # (moved outside to be called from analyze_imaginary_frequencies)
         return errortype, dup_off
+
+    def _record_accepted_calculation(self, duplicate_data, cclib_data, file_name):
+        """Register a reference only after all checks and output handling pass."""
+        E, H, G, rotational, _ = get_cclib_params(cclib_data, "none")
+        for key, value in zip(
+            ["File", "Energies", "Enthalpies", "Gibbs", "RO_constant"],
+            [file_name, E, H, G, rotational],
+        ):
+            duplicate_data[key].append(value)
 
     def _analyze_imaginary_frequencies(self, duplicate_data, cclib_data, atom_types, file_name, cartesians):
         """Analyze imaginary frequencies and detect issues"""
-        # First, get and store the current calculation's energies
-        E_dup, H_dup, G_dup, ro_dup, errortype = get_cclib_params(cclib_data, "none")
-        duplicate_data["File"].append(file_name)
-        duplicate_data["Energies"].append(E_dup)
-        duplicate_data["Enthalpies"].append(H_dup)
-        duplicate_data["Gibbs"].append(G_dup)
-        duplicate_data["RO_constant"].append(ro_dup)
+        errortype = "none"
 
         # Count imaginary frequencies
         initial_ifreqs = 0
