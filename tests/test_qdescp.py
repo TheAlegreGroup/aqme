@@ -12,6 +12,7 @@ import pandas as pd
 import numpy as np
 import glob
 import math
+from cclib.parser.utils import convertor
 import shutil
 from pathlib import Path
 from aqme.qdescp import qdescp
@@ -1029,7 +1030,7 @@ def test_qdescp_nmr(json_files):
     energies_json,nmr_json = [],[]
     for json_file in glob.glob(json_files):
         json_data = read_json(json_file)
-        energies_json.append(json_data["optimization"]["scf"]["scf energies"][-1])
+        energies_json.append(convertor(json_data["optimization"]["scf"]["scf energies"][-1], "eV", "hartree"))
         # retrieves and scales NMR shifts from json files
         atoms = json_data["atoms"]["elements"]["number"]
         tensor = json_data["properties"]["NMR"]["NMR isotopic tensors"]

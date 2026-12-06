@@ -760,6 +760,39 @@ def _extract_gaussian_properties(cclib_data, outlines):
             cclib_data["rotational"]["rotational temperatures"] = rotemp
 
 
+def _extract_gaussian_nmr(cclib_data, outlines):
+    """Fill shielding tensors missing from older Gaussian cclib parsers.
+
+    Use the flat cclib nmrtensors schema, with zero-based atom keys and ppm
+    isotropic shieldings. Keep values already provided by the cclib parser.
+    """
+    number = r"[-+\d.EeDd]+"
+    header = re.compile(r"^\s*(\d+)\s+[A-Za-z]+\s+Isotropic\s*=\s*(" + number + r")")
+    component = re.compile(r"([XYZ]{2})\s*=\s*(" + number + r")")
+    parsed = {}
+    for i, line in enumerate(outlines):
+        match = header.match(line)
+        if match is None:
+            continue
+        index = int(match.group(1)) - 1
+        if index < 0 or index >= cclib_data.get('natom', 0):
+            continue
+        tensor = {'isotropic': float(match.group(2).replace('D', 'E').replace('d', 'e'))}
+        values = {
+            label: float(value.replace('D', 'E').replace('d', 'e'))
+            for row in outlines[i + 1:i + 4]
+            for label, value in component.findall(row)
+        }
+        if len(values) == 9:
+            tensor['total'] = [[values[row + col] for col in 'XYZ'] for row in 'XYZ']
+        parsed[index] = tensor
+    tensors = cclib_data.setdefault('nmrtensors', {}) if parsed else {}
+    for index, tensor in parsed.items():
+        existing = tensors.setdefault(index, {})
+        for key, value in tensor.items():
+            existing.setdefault(key, value)
+
+
 def _extract_orca_keywords(outlines, i):
     """Extract keywords line from ORCA output.
     
@@ -911,6 +944,7 @@ def get_json_data(self, file, cclib_data):
     if cclib_data["metadata"]["QM program"].lower().find("gaussian") > -1:
         _extract_gaussian_metadata(cclib_data, outlines)
         _extract_gaussian_properties(cclib_data, outlines)
+        _extract_gaussian_nmr(cclib_data, outlines)
     
     elif cclib_data["metadata"]["QM program"].lower().find("orca") > -1:
         _extract_orca_metadata(cclib_data, outlines)

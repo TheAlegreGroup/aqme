@@ -89,6 +89,7 @@ import glob
 import sys
 import time
 import json
+import re
 import shutil
 import copy
 import concurrent.futures as futures
@@ -2287,12 +2288,25 @@ class qdescp:
 
         atom_props = ["NMR Chemical Shifts"]
         
-        if os.path.basename(Path(self.args.files[0])).split('.')[-1].lower() not in ["json"]:
-            self.args.log.write(f"\nx  The format used ({os.path.basename(Path(self.args.files[0])).split('.')[-1]}) is not compatible with QDESCP with NMR! Formats accepted: json")
-            self.args.log.finalize()
-            sys.exit()
+        if not self.args.files or any(Path(file).suffix.lower() != '.json' for file in self.args.files):
+            self._error_exit("QDESCP-NMR requires one or more JSON input files")
+        groups, directories = {}, {}
+        for file in sorted({str(Path(file).resolve()) for file in self.args.files}):
+            path = Path(file)
+            match = re.fullmatch(r'(.*)_conf_(\d+)', path.stem)
+            name = match.group(1) if match else path.stem
+            if name in directories and directories[name] != path.parent:
+                self._error_exit(f"NMR family {name} occurs in multiple directories; use distinct family names")
+            directories[name] = path.parent
+            groups.setdefault(name, []).append(file)
 
-        name = os.path.basename(Path(self.args.files[0])).split("_conf")[0]
-        
-        json_files = glob.glob(str(os.path.dirname(Path(self.args.files[0]))) + "/" + name + "_conf_*.json")
-        get_boltz_props_nmr(json_files, name, boltz_dir, self, atom_props, self.args.nmr_atoms, self.args.nmr_slope, self.args.nmr_intercept, self.args.nmr_experim)
+        for name, json_files in groups.items():
+            json_files.sort(key=lambda file: extract_conf_index(Path(file).stem))
+            try:
+                get_boltz_props_nmr(
+                    json_files, name, boltz_dir, self, atom_props,
+                    self.args.nmr_atoms, self.args.nmr_slope, self.args.nmr_intercept,
+                    self.args.nmr_experim, output_suffix=name if len(groups) > 1 else None,
+                )
+            except (KeyError, ValueError) as exc:
+                self.args.log.write(f"x  No NMR average for {name}: {exc}")

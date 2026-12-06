@@ -117,122 +117,91 @@ def get_boltz(energy):
     weights[valid] = factors / factors.sum()
     return weights.tolist()
 
+def _nmr_atomic_numbers(data):
+    """Read atom identities from current cclib or legacy Chemical JSON data."""
+    numbers = data.get("atomnos")
+    if numbers is None:
+        numbers = data["atoms"]["elements"]["number"]
+    return [int(number) for number in numbers]
+
+
+def _nmr_energy_hartree(data):
+    """Both cclib JSON layouts store SCF energies in eV, not hartree."""
+    from cclib.parser.utils import convertor
+
+    energies = data.get("scfenergies")
+    if energies is None:
+        energies = data["optimization"]["scf"]["scf energies"]
+    energy = float(energies[-1])
+    if not np.isfinite(energy):
+        raise ValueError("SCF energy is not finite")
+    return float(convertor(energy, "eV", "hartree"))
+
+
 def get_boltz_props_nmr(
-    json_files: List[str],
-    name: str,
-    boltz_dir: str,
-    self,
-    atom_props: List[str],
-    nmr_atoms: Optional[List[int]] = None,
+    json_files: List[str], name: str, boltz_dir: str, self,
+    atom_props: List[str], nmr_atoms: Optional[List[int]] = None,
     nmr_slope: Optional[List[float]] = None,
     nmr_intercept: Optional[List[float]] = None,
-    nmr_experim: Optional[str] = None
+    nmr_experim: Optional[str] = None, output_suffix: Optional[str] = None,
 ) -> Dict[str, Any]:
+    """Average current cclib or legacy NMR JSON without rewriting inputs.
+
+    SCF energies are converted from eV to hartree before computing populations.
+    Conformers must have identical atom order. Missing shielding components at
+    positive population remain missing, consistent with descriptor averaging.
+    Multiple molecular families use separate predicted experimental CSV files.
     """
-    Process NMR properties and calculate Boltzmann-weighted averages.
-
-    This function handles the calculation and analysis of NMR chemical shifts,
-    including comparison with experimental data when available.
-
-    Args:
-        json_files: List of paths to JSON files containing conformer data
-        name: Base name for output files
-        boltz_dir: Directory for Boltzmann-weighted results
-        self: Instance containing logging capabilities
-        atom_props: List of atomic properties to process
-        nmr_atoms: List of atom indices for NMR calculation
-        nmr_slope: Slope parameters for NMR shift scaling
-        nmr_intercept: Intercept parameters for NMR shift scaling
-        nmr_experim: Path to experimental NMR data file (optional)
-
-    Returns:
-        Dictionary containing processed NMR data and Boltzmann averages
-
-    Raises:
-        FileNotFoundError: If experimental data file cannot be loaded
-        KeyError: If required JSON fields are missing
-    """
-    # Initialize experimental data
-    exp_data = None
-    if nmr_experim:
+    records = []
+    atom_numbers = None
+    for json_file in json_files:
+        data = read_json(json_file)
         try:
-            exp_data = pd.read_csv(nmr_experim)
-        except Exception as e:
-            error_msg = f'Error loading NMR shifts file: {nmr_experim}.\n{e}'
-            self.args.log.write(f'\nx  {error_msg}')
-            self.args.log.finalize()
-            sys.exit()
+            if not isinstance(data, dict):
+                raise ValueError("Invalid JSON data")
+            energy = _nmr_energy_hartree(data)
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            self.args.log.write(f"x  Skipping NMR conformer {json_file}: {exc}")
+            continue
+        numbers = _nmr_atomic_numbers(data)
+        shifts = get_chemical_shifts(data, nmr_atoms, nmr_slope, nmr_intercept)
+        if atom_numbers is not None and atom_numbers != numbers:
+            raise ValueError("NMR conformers have different atom identities or atom order")
+        atom_numbers = numbers
+        records.append((energy, shifts))
+    if not records:
+        raise ValueError(f"No finite conformer energies available for NMR family {name}")
 
-    # Calculate Boltzmann weights based on energies
-    energy = []
-    for k, json_file in enumerate(json_files):
-        json_data = read_json(json_file)
-        
-        # Extract energy for Boltzmann factor calculation
-        try:
-            energy_value = json_data["optimization"]["scf"]["scf energies"][-1]  # SCF energy
-        except KeyError:
-            self.args.log.write(f"x  No SCF energy found in JSON file: {json_file}")
-            energy_value = 0
-        energy.append(energy_value)
+    indices = list(records[0][1])
+    if not indices:
+        raise ValueError("No atoms match the requested NMR nuclei")
+    weights = get_boltz([record[0] for record in records])
+    values = [[shifts[index] for index in indices] for _, shifts in records]
+    average = average_prop_atom_nmr(weights, values)
+    averaged = {index: float(value) for index, value in zip(indices, average)}
+    full_json_data = {prop: dict(averaged) for prop in atom_props}
 
-        # Calculate NMR chemical shifts
-        json_data["properties"]["NMR"]["NMR Chemical Shifts"] = get_chemical_shifts(json_data, nmr_atoms, nmr_slope, nmr_intercept)
-
-        # Merge with experimental data if available
-        if nmr_experim is not None:
-            list_shift = json_data["properties"]["NMR"]["NMR Chemical Shifts"]
-            df = pd.DataFrame(
-                list_shift.items(),
-                columns=["atom_idx", "conf_{}".format(k + 1)],
-            )
-            df["atom_idx"] = df["atom_idx"] + 1  # Adjust index to match experimental data
-            exp_data = exp_data.merge(df, on=["atom_idx"], how='left')
-
-        # Save updated JSON data back to the file
-        with open(json_file, "w", encoding='utf-8') as outfile:
-            json.dump(json_data, outfile)
-
-    # Calculate Boltzmann factors
-    boltz = get_boltz(energy)
-
-    # Process atomic properties (NMR Chemical Shifts)
-    full_json_data = {}
-    for i, prop in enumerate(atom_props):
-        prop_list = []
-        for json_file in json_files:
-            json_data = read_json(json_file)
-            prop_list.append(list(json_data["properties"]["NMR"][prop].values()))
-
-        # Average properties based on Boltzmann weights
-        avg_prop = average_prop_atom_nmr(boltz, prop_list)
-        dictavgprop = {}
-        for j, key in enumerate(json_data["properties"]["NMR"][prop].keys()):
-            dictavgprop[key] = avg_prop[j]
-        full_json_data[prop] = dictavgprop
-
-    # Merge with experimental data if available and calculate error
     if nmr_experim is not None:
-        list_shift = full_json_data[prop]
-        df = pd.DataFrame(
-            list_shift.items(),
-            columns=["atom_idx", "boltz_avg"],
-        )
-        df["atom_idx"] = df["atom_idx"].astype(int) + 1
-        exp_data = exp_data.merge(df, on=["atom_idx"])
-        exp_data["error_boltz"] = abs(
-            exp_data["experimental_ppm"] - exp_data["boltz_avg"]
-        )
+        exp_data = pd.read_csv(nmr_experim)
+        if 'code_name' in exp_data.columns:
+            exp_data = exp_data.loc[exp_data['code_name'].astype(str) == name].copy()
+        for k, (_, shifts) in enumerate(records):
+            conf = pd.DataFrame({'atom_idx': [index + 1 for index in indices],
+                                 f'conf_{k + 1}': [shifts[index] for index in indices]})
+            exp_data = exp_data.merge(conf, on='atom_idx', how='left', validate='many_to_one')
+        prediction = pd.DataFrame({'atom_idx': [index + 1 for index in indices],
+                                   'boltz_avg': list(averaged.values())})
+        exp_data = exp_data.merge(prediction, on='atom_idx', how='left', validate='many_to_one')
+        exp_data['error_boltz'] = abs(exp_data['experimental_ppm'] - exp_data['boltz_avg'])
+        experimental_path = Path(nmr_experim)
+        suffix = f'_{output_suffix}' if output_suffix else ''
+        prediction_path = experimental_path.with_name(f'{experimental_path.stem}{suffix}_predicted.csv')
+        exp_data.round(2).to_csv(prediction_path, index=False)
+        self.args.log.write(f'o  NMR predictions saved to {prediction_path}')
 
-        # Save the experimental data with predictions
-        qdescp_nmr = nmr_experim.split(".csv")[0] + "_predicted.csv"
-        exp_data.round(2).to_csv(qdescp_nmr, index=False)
-        self.args.log.write(f"o  The {os.path.basename(qdescp_nmr)} file containing Boltzmann weighted NMR shifts was successfully created in {self.args.initial_dir}")
+    dict_to_json(self, Path(boltz_dir) / f'{name}_boltz.json', full_json_data)
+    return full_json_data
 
-    # Save averaged properties to a JSON file
-    final_boltz_file = str(boltz_dir) + "/" + name + "_boltz.json"
-    with open(final_boltz_file, "w", encoding='utf-8') as outfile:
-        json.dump(full_json_data, outfile)
 
 def get_chemical_shifts(
     json_data: Dict[str, Any],
@@ -268,22 +237,47 @@ def get_chemical_shifts(
     nmr_slope = ensure_list(nmr_slope)
     nmr_intercept = ensure_list(nmr_intercept)
 
-    # Extract required data
-    atomic_numbers = json_data["atoms"]["elements"]["number"]
-    nmr_tensors = json_data["properties"]["NMR"]["NMR isotopic tensors"]
-    
-    # Calculate shifts
+    nmr_atoms = [6, 1] if nmr_atoms is None else nmr_atoms
+    nmr_slope = [-1.0537, -1.0784] if nmr_slope is None else nmr_slope
+    nmr_intercept = [181.7815, 31.8723] if nmr_intercept is None else nmr_intercept
+    if not (len(nmr_atoms) == len(nmr_slope) == len(nmr_intercept)):
+        raise ValueError("NMR atoms, slopes and intercepts must have matching lengths")
+    if not np.isfinite(nmr_slope).all() or any(float(slope) == 0 for slope in nmr_slope):
+        raise ValueError("NMR slopes must be finite and nonzero")
+    if not np.isfinite(nmr_intercept).all():
+        raise ValueError("NMR intercepts must be finite")
+
+    atomic_numbers = _nmr_atomic_numbers(json_data)
+    tensors = json_data.get('nmrtensors')
+    legacy = None
+    if tensors is None:
+        nmr_data = json_data.get('properties', {}).get('NMR', {})
+        legacy = nmr_data.get('NMR isotopic tensors')
+        if legacy is not None and len(legacy) != len(atomic_numbers):
+            raise ValueError("NMR shielding count does not match the atom count")
+
     shifts = {}
-    for i, (atom, tensor) in enumerate(zip(atomic_numbers, nmr_tensors)):
-        if atom in nmr_atoms:
-            idx = nmr_atoms.index(atom)
-            slope = nmr_slope[idx]
-            intercept = nmr_intercept[idx]
-            
-            # Apply scaling formula
-            scaled_shift = (intercept - tensor) / (-slope)
-            shifts[i] = scaled_shift
-            
+    for i, atom in enumerate(atomic_numbers):
+        if atom not in nmr_atoms:
+            continue
+        shielding = np.nan
+        if tensors is not None:
+            tensor = tensors.get(str(i), tensors.get(i, {}))
+            if 'isotropic' in tensor:
+                shielding = tensor['isotropic']
+            elif 'total' in tensor:
+                total = np.asarray(tensor['total'], dtype=float)
+                if total.shape != (3, 3):
+                    raise ValueError(f"Invalid shielding tensor for atom {i + 1}")
+                shielding = np.trace(total) / 3.0
+        elif legacy is not None:
+            shielding = legacy[i]
+        shielding = float(shielding) if shielding is not None else np.nan
+        if not np.isfinite(shielding):
+            shielding = np.nan
+        idx = nmr_atoms.index(atom)
+        shifts[i] = (nmr_intercept[idx] - shielding) / (-nmr_slope[idx])
+
     return shifts
 
 def _weighted_average(weights, properties):
