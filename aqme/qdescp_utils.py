@@ -1247,7 +1247,8 @@ def full_level_boltz(
     json_files: List[str],
     energy: List[float],
     smarts_targets: List[str],
-    full_json_data: Dict[str, Any]
+    full_json_data: Dict[str, Any],
+    conformer_data: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Calculate Boltzmann-weighted averages for all properties at the full level.
@@ -1275,8 +1276,13 @@ def full_level_boltz(
     boltz = get_boltz(energy)
     # Excluded conformers must not make an otherwise available property fail
     # merely because their JSON lacks the property or contains invalid data.
-    populated = [(file, weight) for file, weight in zip(json_files, boltz) if weight > 0]
-    json_files = [file for file, _ in populated]
+    if conformer_data is not None and len(conformer_data) != len(json_files):
+        raise ValueError("Conformer data must match the JSON file list.")
+    populated = [
+        (read_json(file) if conformer_data is None else conformer_data[index], weight)
+        for index, (file, weight) in enumerate(zip(json_files, boltz)) if weight > 0
+    ]
+    records = [data for data, _ in populated]
     boltz = [weight for _, weight in populated]
 
     # Process atomic properties
@@ -1286,8 +1292,7 @@ def full_level_boltz(
 
         # Check for atomic properties in first iteration
         if i == 0:
-            for json_file in json_files:
-                json_data = read_json(json_file)
+            for json_data in records:
                 if any(
                     atom_prop in json_data 
                     for atom_prop in descp_dict['atom_props']
@@ -1299,8 +1304,7 @@ def full_level_boltz(
         if atomic_props:
             try:
                 prop_list = [
-                    read_json(json_file)[prop]
-                    for json_file in json_files
+                    data[prop] for data in records
                 ]
                 avg_prop = average_properties(boltz, prop_list)
             except KeyError:
@@ -1319,8 +1323,7 @@ def full_level_boltz(
         try:
             # Calculate molecular property averages
             prop_list = [
-                read_json(json_file)[prop]
-                for json_file in json_files
+                data[prop] for data in records
             ]
             avg_prop = average_properties(
                 boltz,

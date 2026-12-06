@@ -484,6 +484,8 @@ class qcorr:
 
     def _load_previous_success_data(self, duplicate_data, errortype):
         """Load previous successful results to check for duplicates"""
+        if getattr(self, '_loaded_previous_reference_data', None) is duplicate_data:
+            return duplicate_data
         if self.args.resume_qcorr:
             destination_json = self.args.w_dir_main.joinpath("../../../success/json_files/")
         else:
@@ -505,6 +507,7 @@ class qcorr:
                 duplicate_data["RO_constant"].append(ro_json)
                 known_files.add(Path(previous_json).stem)
 
+        self._loaded_previous_reference_data = duplicate_data
         return duplicate_data
 
     def _check_for_duplicates(self, duplicate_data, cclib_data, errortype, file_name):

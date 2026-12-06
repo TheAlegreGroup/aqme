@@ -1101,7 +1101,7 @@ class qdescp:
             check_duplicate_smiles_columns(self.args.csv_name)
         except ValueError as exc:
             self._error_exit(str(exc))
-        df_qdescp = fix_cols_names(pd.read_csv(self.args.csv_name))
+        df_qdescp = fix_cols_names(self._read_input_csv())
         if 'code_name' not in df_qdescp.columns or 'SMILES' not in df_qdescp.columns:
             self._error_exit(
                 "The CSV used as QDESCP input must contain code_name and SMILES columns."
@@ -1130,6 +1130,18 @@ class qdescp:
 
         df_qdescp['code_name'] = df_qdescp['code_name'].astype(str)
         return df_qdescp
+
+
+    def _read_input_csv(self):
+        """Reuse a CSV within this run, invalidating it when the file changes."""
+        path = Path(self.args.csv_name).resolve()
+        stat = path.stat()
+        key = (str(path), stat.st_mtime_ns, stat.st_size)
+        cached = getattr(self, '_input_csv_cache', None)
+        if cached is None or cached[0] != key:
+            cached = (key, pd.read_csv(path))
+            self._input_csv_cache = cached
+        return cached[1].copy()
 
 
     def _get_qdescp_input_rows(self, df_qdescp):
@@ -1309,7 +1321,7 @@ class qdescp:
         if source_key in getattr(self, '_source_code_names', {}):
             return self._source_code_names[source_key]
         if self.args.csv_name and os.path.exists(self.args.csv_name):
-            df_qdescp = pd.read_csv(self.args.csv_name)
+            df_qdescp = self._read_input_csv()
             file_base = os.path.basename(file)
             
             code_names = df_qdescp['code_name'].astype(str).tolist()
@@ -1363,9 +1375,10 @@ class qdescp:
 
         full_json_data = {}
 
-        energy = []
-        for _, json_file in enumerate(json_files):
+        energy, records = [], []
+        for json_file in json_files:
             json_data = read_json(json_file)
+            records.append(json_data)
             energy.append(json_data.get("total energy") if calc_type.lower() == "xtb" else json_data["optimization"]["scf"]["scf energies"][-1])
 
         try:
@@ -1373,12 +1386,13 @@ class qdescp:
         except ValueError as exc:
             self.args.log.write(f"\nx  No Boltzmann average for {name}: {exc}")
             return
-        populated = [(file, value) for file, value, weight in zip(json_files, energy, weights) if weight > 0]
+        populated = [(file, value, data) for file, value, data, weight in zip(json_files, energy, records, weights) if weight > 0]
         if not populated:
             return
-        json_files = [file for file, _ in populated]
-        energy = [value for _, value in populated]
-        json_data = read_json(json_files[-1])
+        json_files = [file for file, _, _ in populated]
+        energy = [value for _, value, _ in populated]
+        records = [data for _, _, data in populated]
+        json_data = records[-1]
 
         # include the prefixes for names of atomic properties
         if len(json_data['prefixes_atom_prop']) > 0:
@@ -1386,7 +1400,7 @@ class qdescp:
             descp_dict_indiv['atom_props'],descp_dict_indiv['interpret_atoms'],descp_dict_indiv['denovo_atoms'] = assign_prefix_atom_props(json_data['prefixes_atom_prop'],descp_dict_indiv['atom_props'],descp_dict_indiv['interpret_atoms'],descp_dict_indiv['denovo_atoms'])
 
         # get all the properties (full level)
-        full_json_data = full_level_boltz(descp_dict_indiv,json_files,energy,smarts_targets,full_json_data)
+        full_json_data = full_level_boltz(descp_dict_indiv,json_files,energy,smarts_targets,full_json_data, conformer_data=records)
 
         # Calculate RDKit descriptors if molecule is provided
         if mol is not None:
