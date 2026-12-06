@@ -15,6 +15,7 @@ import yaml
 import ast
 import contextlib
 import tempfile
+import math
 from pathlib import Path
 from rdkit.Chem.rdMolAlign import GetBestRMS, AlignMol
 from rdkit.Chem.rdmolops import RemoveHs
@@ -926,28 +927,30 @@ def _filter_mols_by_criteria(mols, low_check):
     Returns:
         list: Filtered molecule list
     """
-    if low_check == 'lowest_only':
-        return [mols[0]]
-    
-    elif isinstance(low_check, int):
-        # Return first N conformers
-        check_n = min(len(mols), low_check)
-        return [mols[i] for i in range(check_n)]
-    
-    elif isinstance(low_check, float):
-        # Return conformers within energy window (kcal/mol)
-        n_mols = []
-        for i in range(len(mols)):
-            energy_diff = abs(
-                float(mols[i].GetProp('Energy')) - 
-                float(mols[0].GetProp('Energy'))
-            )
-            if energy_diff < low_check:
-                n_mols.append(mols[i])
-        return n_mols
-    
-    else:
+    if low_check is None:
         return mols
+    valid_mols = [mol for mol in mols if mol is not None]
+    if not valid_mols:
+        return []
+    try:
+        energies = [float(mol.GetProp('Energy')) for mol in valid_mols]
+    except (KeyError, ValueError) as exc:
+        raise ValueError("Energy-based QPREP selection requires a finite Energy property on every SDF conformer.") from exc
+    if not all(math.isfinite(energy) for energy in energies):
+        raise ValueError("Energy-based QPREP selection requires finite Energy values.")
+    ranked = sorted(zip(energies, valid_mols), key=lambda item: item[0])
+    if low_check == 'lowest_only':
+        return [ranked[0][1]]
+    if isinstance(low_check, int):
+        if low_check < 1:
+            raise ValueError("lowest_n must be a positive integer.")
+        return [mol for _, mol in ranked[:low_check]]
+    if isinstance(low_check, float):
+        if not math.isfinite(low_check) or low_check <= 0:
+            raise ValueError("e_threshold_qprep must be finite and positive.")
+        minimum = ranked[0][0]
+        return [mol for energy, mol in ranked if energy - minimum < low_check]
+    return mols
 
 
 def _load_mols_for_qprep_cmin(input_file, low_check):

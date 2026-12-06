@@ -355,7 +355,7 @@ class qprep:
             
         Note:
             Uses lowest_only, lowest_n and e_threshold_qprep settings to
-            filter conformers if specified.
+            filter conformers by Energy, regardless of SDF record order.
         """
         sdf_name = Path(sdf_file).stem
         
