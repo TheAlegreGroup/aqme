@@ -210,8 +210,11 @@ the FAMEX and MACE versions used by that run to avoid silent protocol changes.
        native tblite converged in two BFGS steps in a local check. The strict
        FAMEX convergence requirement remains in force.
    * - Three CREST NCI calculations
-     - Real native failures, not demonstrated protocol differences. Failure
-       logs are retained for diagnosis on the next Linux CI run.
+     - Retained logs from pipeline 972 identified an extra increment of
+       automatically generated constraint atom indices. Native xTB replay
+       reproduced the distorted CI input within 0.00027 Angstrom and its
+       out-of-range atom warning. Keeping all internal indices zero-based
+       preserves methane/water connectivity through both optimization stages.
 
 The review also corrected the CMIN integration test to read the filtered SDF
 and ``All_confs`` separately and check that selected energies belong to the

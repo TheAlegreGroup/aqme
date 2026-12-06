@@ -48,7 +48,8 @@ def atompairs(mol, atom1, atom2, constraints):
 
     Returns:
         list: List of [atom1_idx, atom2_idx, distance] for matching pairs.
-            Indices are 1-based, distances in Angstroms.
+            Indices are 0-based, distances in Angstroms. create_xcontrol converts
+            to the external programs' 1-based numbering when writing the file.
 
     Note:
         Special values for atom types:
@@ -56,7 +57,7 @@ def atompairs(mol, atom1, atom2, constraints):
         - "H": Matches only hydrogen
         Otherwise matches exact element symbols
     """
-    # Extract atom index pairs from constraints (convert to 1-based)
+    # All internal constraints use RDKit's zero-based atom indices.
     active_pairs = []
     for constraint in constraints:
         idx1, idx2 = map(int, constraint[:2])
@@ -65,34 +66,33 @@ def atompairs(mol, atom1, atom2, constraints):
     # Find non-constrained bonds matching element types
     pairs = []
     for bond in mol.GetBonds():
-        # Get 0-based indices and convert to 1-based
-        idx1 = bond.GetBeginAtomIdx() + 1
-        idx2 = bond.GetEndAtomIdx() + 1
+        idx1 = bond.GetBeginAtomIdx()
+        idx2 = bond.GetEndAtomIdx()
         
         # Skip if bond is already constrained
         if [idx1, idx2] in active_pairs or [idx2, idx1] in active_pairs:
             continue
         
         # Get atoms and their symbols
-        atom1_obj = mol.GetAtomWithIdx(idx1 - 1)
-        atom2_obj = mol.GetAtomWithIdx(idx2 - 1)
+        atom1_obj = mol.GetAtomWithIdx(idx1)
+        atom2_obj = mol.GetAtomWithIdx(idx2)
         sym1 = atom1_obj.GetSymbol()
         sym2 = atom2_obj.GetSymbol()
         
         # Calculate bond distance (using 0-based indices)
         dist = round(rdMolTransforms.GetBondLength(
-            mol.GetConformer(), idx1 - 1, idx2 - 1), 3)
+            mol.GetConformer(), idx1, idx2), 3)
 
         # Check atom type matches
         if atom1 == "X" and atom2 == "X":  # Any pair of atoms
-            pairs.append([float(idx1), float(idx2), dist])
+            pairs.append([idx1, idx2, dist])
         elif atom1 == "X" and atom2 == "H":  # Any atom with hydrogen
             if "H" in (sym1, sym2):
-                pairs.append([float(idx1), float(idx2), dist])
+                pairs.append([idx1, idx2, dist])
         else:  # Specific atom types
             if (sym1 == atom1 and sym2 == atom2) or \
                (sym1 == atom2 and sym2 == atom1):
-                pairs.append([float(idx1), float(idx2), dist])
+                pairs.append([idx1, idx2, dist])
     
     return pairs
 
@@ -107,7 +107,7 @@ def get_constraint(mol, constraints):
     Args:
         mol (rdkit.Chem.rdchem.Mol): Molecule to analyze
         constraints (list): List of user-defined constraints, each containing
-            at least [atom1_idx, atom2_idx, value] (indices are 1-based)
+            at least [atom1_idx, atom2_idx, value] (indices are 0-based)
     
     Returns:
         list: Combined list of all constraints (user-defined + bond distances),
@@ -301,9 +301,7 @@ def xtb_opt_main(
     
     if complex_ts:
         # First XTB optimization with all bonds frozen
-        constraints_dist_base1 = [[int(c[0])+1, int(c[1])+1, c[2]] 
-                           for c in (constraints_dist or [])]
-        all_fix = get_constraint(mol, constraints_dist_base1)
+        all_fix = get_constraint(mol, constraints_dist or [])
         
         create_xcontrol(
             self.args,
