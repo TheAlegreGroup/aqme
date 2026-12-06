@@ -90,43 +90,31 @@ def get_boltz(energy):
         - Energies are shifted to make the minimum energy zero to prevent
           numerical underflow in exponential calculations
         - Uses the formula: w_i = exp(-E_i/kT) / sum(exp(-E_j/kT))
+        - Missing/non-finite energies receive zero weight
+        - Raises ValueError when no finite energy is available
     """
-    if not energy:
+    if len(energy) == 0:
         return []
 
-    # Normalize potentially invalid values (None / non-numeric) while preserving length.
+    # Invalid energies cannot define a population. Exclude them explicitly,
+    # preserving their positions as zero weights for the averaging functions.
     numeric_energies = []
     for e_val in energy:
         try:
             numeric_energies.append(float(e_val))
         except (TypeError, ValueError):
-            numeric_energies.append(None)
+            numeric_energies.append(np.nan)
+    numeric_energies = np.asarray(numeric_energies, dtype=float)
+    valid = np.isfinite(numeric_energies)
+    if not valid.any():
+        raise ValueError("No finite conformer energies are available for Boltzmann averaging")
 
-    valid_energies = [e_val for e_val in numeric_energies if e_val is not None]
-    n_items = len(numeric_energies)
-
-    # If all energies are missing, fall back to uniform weights.
-    if len(valid_energies) == 0:
-        return (np.ones(n_items) / n_items).tolist()
-
-    # Penalize missing energies so they contribute ~0 to Boltzmann average.
-    high_energy = max(valid_energies) + 1.0e6
-    completed_energies = [
-        e_val if e_val is not None else high_energy for e_val in numeric_energies
-    ]
-
-    # Shift energies to prevent numerical underflow
-    shifted_energies = np.array(completed_energies) - min(completed_energies)
-
-    # Calculate Boltzmann factors
-    boltz_factors = np.exp(-shifted_energies * J_TO_AU / (GAS_CONSTANT * TEMPERATURE))
-
-    # Normalize to get weights, with a defensive fallback.
-    total_weight = np.sum(boltz_factors)
-    if total_weight == 0:
-        return (np.ones(n_items) / n_items).tolist()
-
-    weights = boltz_factors / total_weight
+    # The lowest finite energy has factor 1, so the denominator cannot vanish.
+    with np.errstate(over='ignore', under='ignore'):
+        shifted_energies = numeric_energies[valid] - numeric_energies[valid].min()
+        factors = np.exp(-shifted_energies * J_TO_AU / (GAS_CONSTANT * TEMPERATURE))
+    weights = np.zeros(len(numeric_energies))
+    weights[valid] = factors / factors.sum()
     return weights.tolist()
 
 def get_boltz_props_nmr(
@@ -298,6 +286,29 @@ def get_chemical_shifts(
             
     return shifts
 
+def _weighted_average(weights, properties):
+    """Average populated conformers, propagating missing values per component.
+
+    Zero-population conformers do not contribute. A missing or non-finite value
+    at positive population makes that component unavailable; it is never zero
+    filled or averaged over a different, silently renormalized ensemble.
+    """
+    try:
+        weights = np.asarray(weights, dtype=float)
+        if (weights.ndim != 1 or len(properties) != len(weights)
+                or not np.isfinite(weights).all() or (weights < 0).any()):
+            return np.nan
+        active = weights > 0
+        if not active.any():
+            return np.nan
+        values = np.asarray([prop for prop, keep in zip(properties, active) if keep], dtype=float)
+        values = np.where(np.isfinite(values), values, np.nan)
+        population = weights[active] / weights[active].sum()
+        return np.tensordot(population, values, axes=(0, 0))
+    except (TypeError, ValueError, OverflowError):
+        return np.nan
+
+
 def average_prop_atom(
     weights: List[float],
     properties: List[Union[float, List[float], NDArray]]
@@ -323,47 +334,11 @@ def average_prop_atom(
     Notes:
         - Handles xTB calculation failures
         - Supports both scalar and vector properties
-        - Automatically handles None values in lists
+        - Missing values in populated conformers propagate per atom/component
         - Returns np.nan for any calculation errors
     """
-    try:
-        # Verify input lengths match
-        if len(properties) != len(weights):
-            return np.nan
-
-        # Convert properties to weighted values
-        weighted_props = []
-        for prop, weight in zip(properties, weights):
-            if isinstance(prop, (float, int)):
-                weighted_props.append(prop * weight)
-            elif isinstance(prop, (list, np.ndarray)):
-                # Handle None values in lists
-                weighted_values = [
-                    0 if val is None else val * weight 
-                    for val in prop
-                ]
-                weighted_props.append(weighted_values)
-            else:
-                weighted_props.append(np.nan)
-
-        # Calculate final result based on property type
-        if not weighted_props:
-            return np.nan
-
-        if isinstance(weighted_props[0], (float, int)):
-            # Handle scalar properties
-            result = sum(x for x in weighted_props if not pd.isna(x))
-            return round(result, 4)
-        else:
-            # Handle vector properties
-            try:
-                result = np.sum(weighted_props, axis=0)
-                return np.round(result, 4)
-            except (ValueError, TypeError):
-                return np.nan
-
-    except Exception:
-        return np.nan
+    result = _weighted_average(weights, properties)
+    return round(float(result), 4) if np.ndim(result) == 0 else np.round(result, 4)
 
 def average_prop_atom_nmr(
     weights: List[float],
@@ -385,24 +360,9 @@ def average_prop_atom_nmr(
     Notes:
         - Handles NaN and None values
         - Uses vectorized operations for efficiency
-        - Returns np.nan if any property list contains invalid values
+        - Missing values in populated conformers propagate per component
     """
-    try:
-        # Check for invalid values
-        for prop_list in properties:
-            if any(p is None or pd.isna(p) for p in prop_list):
-                return np.nan
-
-        # Convert to numpy array for efficient calculation
-        prop_array = np.array(properties)
-        
-        # Calculate weighted average along first axis (configurations)
-        weighted_avg = np.sum(prop_array * np.array(weights)[:, np.newaxis], axis=0)
-        
-        return weighted_avg
-        
-    except (ValueError, TypeError):
-        return np.nan
+    return _weighted_average(weights, properties)
 
 def average_prop_mol(weights, prop):
     """
@@ -420,24 +380,8 @@ def average_prop_mol(weights, prop):
     boltz_avg (float): Boltzmann-weighted average of the molecular properties, rounded to 4 decimal places.
     """
     
-    # Initialize the Boltzmann-weighted average to 0.0
-    boltz_avg = 0.0
-    
-    # Loop through each property and its corresponding weight
-    for i, p in enumerate(prop):
-        # If the property is 'NaN', break the loop and return 'NaN'
-        if str(p).lower() == 'nan' or p is None:
-            boltz_avg = np.nan
-            break
-        # Otherwise, calculate the weighted sum of properties
-        boltz_avg += p * weights[i]
-    
-    # If the result is a valid number, round it to 4 decimal places
-    if str(boltz_avg).lower() != 'nan':
-        boltz_avg = round(boltz_avg, 4)
-
-    # Return the Boltzmann-weighted average, rounded to 4 decimal places (or 'NaN' if encountered)
-    return boltz_avg
+    result = _weighted_average(weights, prop)
+    return round(float(result), 4) if np.ndim(result) == 0 else np.nan
 
 def get_rdkit_properties(
     self,
@@ -1335,6 +1279,11 @@ def full_level_boltz(
     """
     # Calculate Boltzmann weights once
     boltz = get_boltz(energy)
+    # Excluded conformers must not make an otherwise available property fail
+    # merely because their JSON lacks the property or contains invalid data.
+    populated = [(file, weight) for file, weight in zip(json_files, boltz) if weight > 0]
+    json_files = [file for file, _ in populated]
+    boltz = [weight for _, weight in populated]
 
     # Process atomic properties
     atomic_props = False

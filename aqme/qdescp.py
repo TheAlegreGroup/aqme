@@ -120,6 +120,7 @@ from aqme.qdescp_utils import (
     calculate_morfeus_descriptors,
     collect_descp_lists,
     get_boltz_props_nmr,
+    get_boltz,
     fix_cols_names,
     check_duplicate_smiles_columns,
     dict_to_json,
@@ -1318,7 +1319,19 @@ class qdescp:
         energy = []
         for _, json_file in enumerate(json_files):
             json_data = read_json(json_file)
-            energy.append(json_data["total energy"] if calc_type.lower() == "xtb" else json_data["optimization"]["scf"]["scf energies"][-1])
+            energy.append(json_data.get("total energy") if calc_type.lower() == "xtb" else json_data["optimization"]["scf"]["scf energies"][-1])
+
+        try:
+            weights = get_boltz(energy)
+        except ValueError as exc:
+            self.args.log.write(f"\nx  No Boltzmann average for {name}: {exc}")
+            return
+        populated = [(file, value) for file, value, weight in zip(json_files, energy, weights) if weight > 0]
+        if not populated:
+            return
+        json_files = [file for file, _ in populated]
+        energy = [value for _, value in populated]
+        json_data = read_json(json_files[-1])
 
         # include the prefixes for names of atomic properties
         if len(json_data['prefixes_atom_prop']) > 0:
