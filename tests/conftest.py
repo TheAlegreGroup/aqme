@@ -16,6 +16,7 @@ FAST_FILES = {
     "test_reproducibility.py",
     "test_parallel_work_and_logs.py",
     "test_qdescp_conformer_parallelism.py",
+    "test_version_source.py",
 }
 
 

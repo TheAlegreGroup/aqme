@@ -70,6 +70,10 @@ chemical calculations dominate the total time.
 Reproducibility
 ---------------
 
+The release version is maintained in ``aqme/_version.py``. Packaging, log
+headers, citations, documentation, and ``aqme.__version__`` read that value.
+Interfaces can import ``aqme.__version__`` without loading chemistry backends.
+
 AQME logs the Python and installed chemistry package versions, requested seed
 and filtering settings, and relevant thread environment variables. Keep these
 with the input structures and environment specification when comparing runs.

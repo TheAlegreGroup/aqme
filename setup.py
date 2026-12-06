@@ -1,5 +1,10 @@
+import runpy
+from pathlib import Path
+
 from setuptools import setup, find_namespace_packages
-version = "2.1.0"
+
+version_file = Path(__file__).resolve().parent / "aqme" / "_version.py"
+version = runpy.run_path(str(version_file))["AQME_VERSION"]
 setup(
     name="aqme",
     packages=find_namespace_packages(
