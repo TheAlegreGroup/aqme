@@ -38,7 +38,7 @@ from morfeus import (
     read_geometry, XTB
 )
 from morfeus.data import HARTREE_TO_KCAL
-from aqme.utils import load_sdf, periodic_table
+from aqme.utils import load_sdf, periodic_table, get_smiles_columns, read_csv_header
 
 # Suppress warnings
 warnings.filterwarnings('ignore')
@@ -93,16 +93,40 @@ def get_boltz(energy):
     """
     if not energy:
         return []
-        
+
+    # Normalize potentially invalid values (None / non-numeric) while preserving length.
+    numeric_energies = []
+    for e_val in energy:
+        try:
+            numeric_energies.append(float(e_val))
+        except (TypeError, ValueError):
+            numeric_energies.append(None)
+
+    valid_energies = [e_val for e_val in numeric_energies if e_val is not None]
+    n_items = len(numeric_energies)
+
+    # If all energies are missing, fall back to uniform weights.
+    if len(valid_energies) == 0:
+        return (np.ones(n_items) / n_items).tolist()
+
+    # Penalize missing energies so they contribute ~0 to Boltzmann average.
+    high_energy = max(valid_energies) + 1.0e6
+    completed_energies = [
+        e_val if e_val is not None else high_energy for e_val in numeric_energies
+    ]
+
     # Shift energies to prevent numerical underflow
-    shifted_energies = np.array(energy) - min(energy)
-    
+    shifted_energies = np.array(completed_energies) - min(completed_energies)
+
     # Calculate Boltzmann factors
     boltz_factors = np.exp(-shifted_energies * J_TO_AU / (GAS_CONSTANT * TEMPERATURE))
-    
-    # Normalize to get weights
-    weights = boltz_factors / np.sum(boltz_factors)
-    
+
+    # Normalize to get weights, with a defensive fallback.
+    total_weight = np.sum(boltz_factors)
+    if total_weight == 0:
+        return (np.ones(n_items) / n_items).tolist()
+
+    weights = boltz_factors / total_weight
     return weights.tolist()
 
 def get_boltz_props_nmr(
@@ -521,7 +545,8 @@ def read_json(file: Union[str, Path]) -> Optional[Dict[str, Any]]:
 def get_matches_idx_n_prefix(
     self,
     smarts_targets: List[str],
-    name_initial: str
+    name_initial: str,
+    structure_file: Optional[str] = None
 ) -> Dict[str, Dict[str, Union[List[int], List[str], int]]]:
     """
     Locate atom indices and generate atom prefixes for given SMARTS patterns.
@@ -551,7 +576,7 @@ def get_matches_idx_n_prefix(
 
     if len(smarts_targets) > 0:
         # Create RDKit mol object from input file
-        mol = get_mol_assign(self,name_initial)
+        mol = get_mol_assign(name_initial, structure_file=structure_file)
 
         # Process each SMARTS pattern
         for pattern in smarts_targets:
@@ -628,7 +653,8 @@ def calculate_morfeus_descriptors(
     charge: int,
     mult: Optional[int],
     smarts_targets: List[str],
-    name_initial: str
+    name_initial: str,
+    structure_file: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Calculate comprehensive molecular descriptors using the MORFEUS package.
@@ -682,7 +708,15 @@ def calculate_morfeus_descriptors(
     morfeus_data = morfeus_global_descps(self, elements, coordinates, morfeus_data)
 
     # calculate MORFEUS local descriptors that do not come from xTB
-    morfeus_data = morfeus_local_descps(self, elements, coordinates, morfeus_data, smarts_targets, name_initial)
+    morfeus_data = morfeus_local_descps(
+        self,
+        elements,
+        coordinates,
+        morfeus_data,
+        smarts_targets,
+        name_initial,
+        structure_file=structure_file,
+    )
 
     # xTB calculations through MORFEUS (with 1 proc to be reproducible)
     # calculate PTB method for descriptors that support it
@@ -773,7 +807,8 @@ def morfeus_local_descps(
     coordinates: NDArray,
     morfeus_data: Dict[str, Any],
     smarts_targets: List[str],
-    name_initial: str
+    name_initial: str,
+    structure_file: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Calculate atom-specific descriptors using MORFEUS methods.
@@ -806,7 +841,12 @@ def morfeus_local_descps(
 
     # Get target atom indices from SMARTS patterns
     atom_matches = []
-    pattern_dict = get_matches_idx_n_prefix(self, smarts_targets, name_initial)
+    pattern_dict = get_matches_idx_n_prefix(
+        self,
+        smarts_targets,
+        name_initial,
+        structure_file=structure_file,
+    )
     if pattern_dict:
         for pattern in pattern_dict:
             atom_matches.extend(pattern_dict[pattern]['sorted_indices'])
@@ -1417,8 +1457,9 @@ def get_descriptors(level: str) -> Dict[str, Dict[str, List[str]]]:
 
 
 def find_level_names(
-    df_level: pd.DataFrame, 
-    level: str
+    df_level: pd.DataFrame,
+    level: str,
+    extra_cols: Optional[List[str]] = None
 ) -> List[str]:
     """
     Select descriptors for different analysis levels.
@@ -1429,18 +1470,26 @@ def find_level_names(
     Args:
         df_level: DataFrame containing molecular descriptors
         level: Analysis level ('denovo' or 'interpret')
+        extra_cols: Additional input CSV columns (e.g. a target/y column) to
+            keep regardless of the descriptor suffix matching, mirroring what
+            the 'full' output already preserves
 
     Returns:
         List of column names to keep for the specified analysis level
 
     Notes:
         - Always includes 'code_name' and 'SMILES' if present
+        - Also includes any column listed in extra_cols if present
         - De novo level includes basic descriptors
         - Interpret level includes both basic and advanced descriptors
         - Matches column suffixes regardless of prefix
     """
     # Essential descriptors always included
     descriptors_denovo = ['code_name', 'SMILES']
+    if extra_cols:
+        descriptors_denovo = descriptors_denovo + [
+            c for c in extra_cols if c not in descriptors_denovo
+        ]
     
     # Get descriptors based on analysis level
     if level == 'denovo':
@@ -1469,6 +1518,27 @@ def find_level_names(
     return cols_to_keep
 
 
+def check_duplicate_smiles_columns(csv_path) -> None:
+    """
+    Stop with a clear error if a CSV header has more than one plain SMILES
+    column, whether they are named identically or only differ in case (e.g.
+    'SMILES' and 'smiles'), or mixes a plain SMILES column with SMILES_<name>
+    columns. Several SMILES columns must be called SMILES_<name>.
+
+    The header is read directly with the csv module, before pandas gets a
+    chance to parse it: pandas silently renames a literal duplicate column
+    ('SMILES,SMILES') to 'SMILES' and 'SMILES.1' while reading, which would
+    otherwise hide the duplicate instead of failing loudly.
+
+    Args:
+        csv_path: Path to the CSV file to check
+
+    Raises:
+        ValueError: If the SMILES columns cannot be handled unambiguously
+    """
+    get_smiles_columns(read_csv_header(csv_path))
+
+
 def fix_cols_names(df: pd.DataFrame) -> pd.DataFrame:
     """
     Standardize column names in descriptor DataFrame.
@@ -1493,44 +1563,20 @@ def fix_cols_names(df: pd.DataFrame) -> pd.DataFrame:
         'charge': 'charge',
         'mult': 'mult'
     }
-    
+
     # Create mapping of actual column names to standardized names
     rename_dict = {}
     for col in df.columns:
         lower_col = col.lower()
         if lower_col in name_mapping:
             rename_dict[col] = name_mapping[lower_col]
-            
+
     # Apply renaming if any matches found
     if rename_dict:
         df = df.rename(columns=rename_dict)
-        
+
     return df
 
-
-def remove_atom_descp(
-    df: pd.DataFrame,
-    atom_props: List[str]
-) -> pd.DataFrame:
-    """
-    Remove atomic descriptors from a dataframe that weren't explicitly specified.
-
-    Args:
-        df: Pandas DataFrame containing molecular descriptors
-        atom_props: List of atomic property names to keep
-
-    Returns:
-        DataFrame with unspecified atomic descriptors removed
-
-    Notes:
-        - Modifies column structure but preserves row indexing
-        - Resets index after dropping columns
-        - Returns original DataFrame if no columns match atom_props
-    """
-    cols_to_drop = [col for col in df.columns if col in atom_props]
-    if cols_to_drop:
-        return df.drop(cols_to_drop, axis=1).reset_index(drop=True)
-    return df
 
 def assign_prefix_atom_props(
     prefix_list: List[str],
@@ -1703,10 +1749,25 @@ def update_full_json_data(
         - Handles both scalar and array-type properties
         - Modifies full_json_data in place
     """
-    if len(smarts_targets) > 0 or np.isnan(avg_prop).any():
+    # Keep behavior for SMARTS-driven outputs (arrays/dicts may be expected as-is)
+    if len(smarts_targets) > 0:
         full_json_data[prop] = avg_prop
-    else:
+        return full_json_data
+
+    # Robust NaN detection for both scalar and array-like values.
+    has_nan = False
+    try:
+        has_nan = bool(np.isnan(avg_prop).any())
+    except Exception:
+        has_nan = False
+
+    if has_nan:
+        full_json_data[prop] = avg_prop
+    elif isinstance(avg_prop, np.ndarray):
         full_json_data[prop] = avg_prop.tolist()
+    else:
+        # Scalars (int/float/bool) and native Python containers are already JSON-compatible.
+        full_json_data[prop] = avg_prop
 
     return full_json_data
 
@@ -1780,6 +1841,7 @@ def get_mols_qdescp(qdescp_files: List[str]) -> List[MoleculeType]:
     mol_list = []
     
     for file in qdescp_files:
+        atom_map_text = get_sdf_atom_map(file)
         # Try to read file content
         try:
             with open(file, "r", encoding='utf-8') as f:
@@ -1787,40 +1849,49 @@ def get_mols_qdescp(qdescp_files: List[str]) -> List[MoleculeType]:
         except Exception:
             continue
             
-        # First try to find SMILES in the file
-        smi_exist = False
+        # Prefer the molecular structure stored in the SDF.  The atom order in
+        # this structure is the authoritative order for AQME_ATOM_MAP.  In
+        # particular, rebuilding the molecule from the canonical <SMILES>
+        # property can reorder explicit hydrogens before the map metadata is
+        # applied.
+        try:
+            mols = load_sdf(file)
+            if mols and mols[0] is not None:
+                original_smiles = (
+                    get_sdf_property(file, "_AQME_ORIGINAL_SMILES")
+                    or get_sdf_property(file, "SMILES_INPUT")
+                )
+                apply_atom_map_to_mol(mols[0], atom_map_text, original_smiles)
+                mol_list.append(mols[0])
+                continue
+        except Exception:
+            pass
+
+        # Fallback for non-SDF-like inputs that only contain a SMILES property.
         for i, line in enumerate(lines):
             if ">  <SMILES>" in line and i + 1 < len(lines):
                 try:
                     smi = lines[i + 1].split()[0]
-                    mol = Chem.MolFromSmiles(smi)
+                    params = Chem.SmilesParserParams()
+                    params.removeHs = False
+                    mol = Chem.MolFromSmiles(smi, params)
                     if mol is not None:
                         mol_list.append(Chem.AddHs(mol))
-                        smi_exist = True
+                        apply_atom_map_to_mol(mol_list[-1], atom_map_text)
                         break
                 except Exception:
                     continue
-                    
-        # If no SMILES found, try reading as SDF
-        if not smi_exist:
-            try:
-                mols = load_sdf(file)
-                if mols:
-                    mol_list.append(mols[0])
-            except Exception:
-                continue
     
     return mol_list
 
 
-def get_mol_assign(self,
-        name_initial: str) -> MoleculeType:
+def get_mol_assign(name_initial: str, structure_file: Optional[str] = None) -> MoleculeType:
     """
     Create RDKit molecule object from SDF file, supporting multiple formats.
 
     This function handles both CSEARCH-generated SDF files (with embedded SMILES)
-    and regular SDF files. It attempts to extract SMILES first, then falls back
-    to direct SDF parsing.
+    and regular SDF files. It reads directly from SDF to preserve atom ordering,
+    falling back to SMILES reconstruction only if SDF parsing fails.
 
     Args:
         name_initial: Base name of the SDF file (without extension)
@@ -1833,40 +1904,54 @@ def get_mol_assign(self,
         ValueError: If molecule cannot be parsed from file
         
     Notes:
-        - Prefers SMILES representation if available
-        - Automatically adds hydrogen atoms
+        - Prefers direct SDF parsing to preserve atom order and coordinates
+        - Falls back to SMILES reconstruction if SDF parsing fails
         - Handles both CSEARCH and standard SDF formats
     """
-    sdf_path = Path(f'{name_initial}.sdf')
+    sdf_path = Path(structure_file) if structure_file else Path(f'{name_initial}.sdf')
     
     if not sdf_path.exists():
         raise FileNotFoundError(f"SDF file not found: {sdf_path}")
 
     try:
-        # Read SDF file content
+        # First try direct SDF parsing
+        atom_map_text = get_sdf_atom_map(str(sdf_path))
+        original_smiles = (
+            get_sdf_property(str(sdf_path), "_AQME_ORIGINAL_SMILES")
+            or get_sdf_property(str(sdf_path), "SMILES_INPUT")
+        )
+        mols = load_sdf(str(sdf_path))
+        if mols:
+            apply_atom_map_to_mol(mols[0], atom_map_text, original_smiles)
+            return mols[0]
+
+        # Fall back to SMILES reconstruction if SDF parsing fails
         with open(sdf_path, "r", encoding='utf-8') as f:
             lines = f.readlines()
 
-        # Try to find and use SMILES string first
         for i, line in enumerate(lines):
             if ">  <SMILES>" in line and i + 1 < len(lines):
                 smiles = lines[i + 1].strip().split()[0]
-                mol = Chem.MolFromSmiles(smiles)
-                if mol is not None:
-                    return Chem.AddHs(mol)
 
+                params = Chem.SmilesParserParams()
+                params.removeHs = False
+
+                mol = Chem.MolFromSmiles(smiles, params)
+                if mol is not None:
+                    mol = Chem.AddHs(mol)
+                    apply_atom_map_to_mol(mol, atom_map_text, original_smiles)
+                    return mol
+                
         # Fall back to SDF parsing if no SMILES found
         mols = load_sdf(str(sdf_path))
         if not mols:
             val_error = f"x  WARNING! No valid molecules found in {sdf_path}"
-            self.args.log.write(val_error)
             raise ValueError(val_error)
-        
+        apply_atom_map_to_mol(mols[0], atom_map_text, original_smiles)
         return mols[0]  # Return first molecule
 
     except Exception as e:
         exc_error = f"Error processing SDF file {sdf_path}: {str(e)}"
-        self.args.log.write(exc_error)
         raise ValueError(exc_error)
 
 def auto_pattern(
@@ -2121,19 +2206,29 @@ def get_atom_matches(
     if not str(pattern).isalpha() and str(pattern).isdigit():
         idx_set = pattern
 
-        # for non-mapped mols (i.e. SDF input files)
+        # Numeric qdescp_atoms refer to atom-map numbers. Do not silently
+        # reinterpret them as positional SDF indices when the SDF is unmapped.
         mol_idxs = [atom.GetAtomMapNum() for atom in mol.GetAtoms()]
         if len(set(mol_idxs)) == 1 and mol_idxs[0] == 0:
-            for i,atom in enumerate(mol.GetAtoms()):
-                if i == int(pattern)-1: # atoms in SDF starts in index 1, but Python starts in idx 0
-                    pattern_idx = int(atom.GetIdx())
-                    matches = ((int(pattern_idx),),)
-        # for mapped SMILES
+            self.args.log.write(
+                f"x  Atom number {pattern} is not found in the mapped atoms, "
+                "please check it."
+            )
+            return [-1], idx_set
+
+        # Search the requested atom-map number in the SDF molecule.
         else:
             for atom in mol.GetAtoms():
                 if atom.GetAtomMapNum() == int(pattern):
                     pattern_idx = int(atom.GetIdx())
                     matches = ((int(pattern_idx),),)
+
+        if not matches:
+            self.args.log.write(
+                f"x  Atom number {pattern} is not found in the mapped atoms, "
+                "please check it."
+            )
+            return [-1], idx_set
 
     else: 
         try:
@@ -2246,7 +2341,7 @@ def get_prefix_atom_props(
             atom_counters[atom_type] = 1
         # If the pattern is a single atom number, we include that number in the match name
         if str(pattern).isdigit():  # This means the pattern is an atom number
-            match_name = f'Atom_{pattern}'
+             match_name = f'Atom_{pattern}_{atom_type}'
         else:
             # If it's a SMARTS pattern or more than one atom
             if pattern in periodic_table():
@@ -2356,3 +2451,269 @@ def update_atom_props_json(
                     prefixes_atom_prop.append(prefix)
 
     return prefixes_atom_prop, json_data
+
+
+def extract_conf_index(conf_name: str) -> int:
+    """Extract conformer index from names like 'mol_conf_3'."""
+    match = re.search(r"_conf_(\d+)$", conf_name)
+    return int(match.group(1)) if match else 0
+
+
+def read_xyz_geometry(xyz_path: str) -> List[Tuple[float, float, float]]:
+    """Read XYZ coordinates (without atom symbols)."""
+    coords: List[Tuple[float, float, float]] = []
+    with open(xyz_path, "r", encoding="utf-8") as f:
+        lines = f.readlines()
+
+    n_atoms = int(lines[0].strip())
+    for line in lines[2:2 + n_atoms]:
+        parts = line.split()
+        coords.append((float(parts[1]), float(parts[2]), float(parts[3])))
+    return coords
+
+
+def get_sdf_property(file_path, property_name):
+    """Read a single property from the first record in an SDF file."""
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+    except OSError:
+        return None
+
+    marker = f">  <{property_name}>"
+    for i, line in enumerate(lines):
+        if line.strip().startswith(marker) and i + 1 < len(lines):
+            return lines[i + 1].strip()
+    return None
+
+
+def get_sdf_atom_map(file_path):
+    """Read CSEARCH atom-map metadata from an SDF file."""
+    return get_sdf_property(file_path, "AQME_ATOM_MAP")
+
+
+def _get_atom_mapping_from_sdf(file_path):
+    """Read atom-map numbers directly from the first SDF molecule."""
+    try:
+        mols = load_sdf(file_path)
+    except Exception:
+        return {}
+
+    if not mols or mols[0] is None:
+        return {}
+
+    mapping = {}
+    for atom in mols[0].GetAtoms():
+        map_num = atom.GetAtomMapNum()
+        if map_num > 0:
+            mapping.setdefault(map_num, []).append(
+                (atom.GetIdx(), atom.GetSymbol())
+            )
+    return mapping
+
+
+def apply_atom_map_to_mol(mol, atom_map_text, original_smiles=None):
+    """Apply AQME atom maps while preserving the atom order from the SDF.
+
+    ``AQME_ATOM_MAP`` stores indices from the canonical generation molecule,
+    which are not always the indices in the final SDF.  When the original
+    mapped SMILES is available, use a substructure correspondence to transfer
+    its map labels onto the atoms actually read from the SDF.
+    """
+    if mol is None or not atom_map_text:
+        return mol
+
+    if original_smiles:
+        try:
+            params = Chem.SmilesParserParams()
+            params.removeHs = False
+            mapped = Chem.MolFromSmiles(str(original_smiles), params)
+            if mapped is not None:
+                query = Chem.Mol(mapped)
+                for atom in query.GetAtoms():
+                    atom.SetAtomMapNum(0)
+                target = Chem.Mol(mol)
+                for atom in target.GetAtoms():
+                    atom.SetAtomMapNum(0)
+                match = target.GetSubstructMatch(query)
+                if match and len(match) == mapped.GetNumAtoms():
+                    for source_atom, target_idx in zip(mapped.GetAtoms(), match):
+                        map_number = source_atom.GetAtomMapNum()
+                        if map_number > 0:
+                            mol.GetAtomWithIdx(target_idx).SetAtomMapNum(map_number)
+                    return mol
+        except Exception:
+            pass
+
+    for entry in str(atom_map_text).split(";"):
+        parts = entry.split(":", 2)
+        if len(parts) < 3:
+            continue
+        try:
+            map_number = int(parts[0])
+            atom_index = int(parts[1])
+            atom = mol.GetAtomWithIdx(atom_index)
+        except (TypeError, ValueError, IndexError):
+            continue
+        atom.SetAtomMapNum(map_number)
+    return mol
+
+def extract_smiles_from_file(file_path):
+    """
+    Extract SMILES from an SDF file.
+    Returns the SMILES string or None if not found.
+    """
+    smiles_input = get_sdf_property(file_path, "SMILES_INPUT")
+    if smiles_input is not None:
+        return smiles_input
+    smiles = get_sdf_property(file_path, "SMILES")
+    if smiles is not None:
+        return smiles
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+        for i, line in enumerate(lines):
+            if ">  <SMILES>" in line and i + 1 < len(lines):
+                return lines[i + 1].strip().split()[0]
+    except OSError:
+        pass
+    return None
+
+def extract_numeric_mapping(smarts_targets):
+    """
+    Extract numeric mapping identifiers only from smarts_targets.
+    """
+    mapping_numbers = set()
+
+    for target in smarts_targets:
+        cleaned = target.replace("'", "").strip()
+
+        if cleaned.isdigit():
+            mapping_numbers.add(int(cleaned))
+
+    return mapping_numbers
+
+def validate_atom_mapping_consistency(
+    files,
+    mapping_numbers,
+    extract_smiles_fn,
+    logger
+):
+    """
+    Validate that numeric atom mappings (1, 2, 3, ...) are consistent
+    across all input SMILES.
+
+    Returns True if validation passes, False otherwise.
+    """
+
+    # Fail fast: this function should only be called when mapping_numbers exist
+    if not mapping_numbers:
+        raise ValueError(
+            "validate_atom_mapping_consistency() was called with empty "
+            "mapping_numbers. This indicates a workflow logic error."
+        )
+
+    # Collect in set() observed symbols for each mapping number
+    # If inconsistencies arise later, the set will have more than one symbol for that mapping number
+    global_mapping = {num: set() for num in mapping_numbers}
+    canonical_positions = {num: {} for num in mapping_numbers}
+
+    for file in files:
+        atom_map_text = get_sdf_atom_map(file)
+        canonical_smiles = get_sdf_property(file, "SMILES")
+        smi = extract_smiles_fn(file)
+
+        local_map = {num: set() for num in mapping_numbers}
+        local_positions = {num: set() for num in mapping_numbers}
+
+        if atom_map_text:
+            for entry in str(atom_map_text).split(";"):
+                parts = entry.split(":", 2)
+                if len(parts) < 3:
+                    continue
+                try:
+                    map_num = int(parts[0])
+                    atom_idx = int(parts[1])
+                except ValueError:
+                    continue
+                if map_num in mapping_numbers:
+                    local_map[map_num].add(parts[2])
+                    local_positions[map_num].add(atom_idx)
+        else:
+            # CSEARCH stores the mapping on the SDF atoms.  Some output
+            # paths do not carry the auxiliary AQME_ATOM_MAP property, and
+            # their canonical SMILES intentionally has no map labels.  In
+            # that case the SDF atom mapping is the authoritative source.
+            sdf_mapping = _get_atom_mapping_from_sdf(file)
+            if sdf_mapping:
+                for map_num in mapping_numbers:
+                    for atom_idx, symbol in sdf_mapping.get(map_num, []):
+                        local_map[map_num].add(symbol)
+                        local_positions[map_num].add(atom_idx)
+
+            # A malformed/metadata-only SDF can still contain a mapped SMILES.
+            # Use it only to detect repeated map numbers; it must not make an
+            # otherwise unmapped SDF valid input.
+            if not sdf_mapping and smi is not None:
+                params = Chem.SmilesParserParams()
+                params.removeHs = False
+                mapped_smiles = Chem.MolFromSmiles(smi, params)
+                if mapped_smiles is not None:
+                    for atom in mapped_smiles.GetAtoms():
+                        map_num = atom.GetAtomMapNum()
+                        if map_num in mapping_numbers:
+                            local_positions[map_num].add(atom.GetIdx())
+                            if len(local_positions[map_num]) > 1:
+                                local_map[map_num].add(atom.GetSymbol())
+
+        # Ensure requested mappings exist in this molecule
+        for num in mapping_numbers:
+
+            # Mapping requested but not present
+            if len(local_map[num]) == 0:
+                logger.write(
+                    f'\nx  Atom number {num} is not found in the mapped atoms, '
+                    f'please check it in "{file}".'
+                )
+                return False
+
+            # Mapping appears more than once in the same molecule
+            # (e.g. [C:2](=[O:2])) which is chemically inconsistent
+            if len(local_positions[num]) > 1:
+                logger.write(
+                    f'\nx  WARNING! Atom mapping {num} appears multiple times '
+                    f'in "{file}". Each mapping number must correspond to a '
+                    "single atom."
+                )
+                return False
+
+            if len(local_map[num]) > 1:
+                logger.write(
+                    f'\nx  WARNING! Atom mapping {num} appears multiple times '
+                    f'in "{file}" with different elements {local_map[num]}. '
+                    "Each mapping number must correspond to a single atom."
+                )
+                return False
+
+            # Add the atomic symbol for this mapping number.
+            # A set is used so identical symbols across molecules do not duplicate.
+            # If more than one symbol appears later, inconsistency is detected.
+            symbol = next(iter(local_map[num]))
+            global_mapping[num].add(symbol)
+            if canonical_smiles is not None:
+                canonical_positions[num].setdefault(canonical_smiles, set()).update(
+                    local_positions[num]
+                )
+
+    # Ensure consistency across all molecules
+    for num, symbols in global_mapping.items():
+        if len(symbols) > 1:
+            logger.write(
+                f"\nx  WARNING! Inconsistent atomic symbols detected for "
+                f"mapping {num} across input files {symbols}. "
+                "Mapped atoms must correspond to the same element "
+                "in all molecules."
+            )
+            return False
+
+    return True
