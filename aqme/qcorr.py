@@ -149,7 +149,7 @@ class qcorr:
 
         # analyze files
         for file in sorted(self.args.files):
-            file_name = os.path.basename(Path(file)).split(".")[0]
+            file_name = Path(file).stem
             destination_success_json = self._process_single_file(
                 file, file_name, file_terms, duplicate_data, destination_success_json
             )
@@ -758,7 +758,7 @@ class qcorr:
 
         if len(self.args.isom_type.split(".")) == 1:
             atoms_and_coords, _, _ = get_info_input(
-                f'{os.path.basename(Path(file)).split(".")[0]}.{self.args.isom_type}'
+                f'{Path(file).stem}.{self.args.isom_type}'
             )
         elif self.args.isom_type.split(".")[1] != "csv":
             init_csv = pd.read_csv(self.args.isom_type)

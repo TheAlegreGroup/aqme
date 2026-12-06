@@ -113,6 +113,7 @@ from aqme.utils import (
     get_files,
     get_smiles_columns,
     read_csv_header,
+    validate_input_stems,
 )
 from aqme.qdescp_utils import (
     assign_prefix_atom_props,
@@ -715,6 +716,10 @@ class qdescp:
             self.args.log.finalize()
             sys.exit()
 
+        try:
+            validate_input_stems(qdescp_files)
+        except ValueError as exc:
+            self._error_exit(str(exc))
         self.args.files = qdescp_files
         return qdescp_files
 

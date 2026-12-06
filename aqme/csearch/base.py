@@ -416,6 +416,11 @@ class csearch:
         files = get_files(self.args.input)
         if not files:
             self._error_exit(f"Input file ({self.args.input}) not found!")
+        from aqme.utils import validate_input_stems
+        try:
+            validate_input_stems(files)
+        except ValueError as exc:
+            self._error_exit(str(exc))
         return files
 
     def _process_single_file(self, csearch_file):
@@ -566,6 +571,13 @@ class csearch:
         Args:
             job_inputs (list): List of job configurations
         """
+        seen = getattr(self, "_job_output_names", set())
+        for job in job_inputs:
+            name = str(job[1]).casefold()
+            if name in seen:
+                self._error_exit(f"Repeated CSEARCH output name '{job[1]}'. Use unique code_name values.")
+            seen.add(name)
+        self._job_output_names = seen
         bar = IncrementalBar(
             "o  Number of finished jobs from CSEARCH", 
             max=len(job_inputs)

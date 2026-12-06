@@ -211,7 +211,7 @@ class qprep:
         """Process all input files and generate QM inputs."""
         for file in self.args.files:
             file_format = os.path.basename(Path(file)).split('.')[-1].lower()
-            name = os.path.basename(Path(file)).split('.')[0]
+            name = Path(file).stem
             
             if file_format in ['sdf', 'xyz', 'pdb']:
                 self._process_molecular_file(file, file_format, name)
@@ -309,7 +309,7 @@ class qprep:
             mult = self.args.mult if self.args.mult is not None else read_xyz_charge_mult(conf_file)[1]
             
             # Convert to SDF using OpenBabel
-            sdf_path = f"{conf_file.split('.xyz')[0]}.sdf"
+            sdf_path = str(Path(conf_file).with_suffix(".sdf"))
             command = [
                 "obabel", "-ixyz", conf_file, "-osdf", f"-O{sdf_path}",
                 "--property", f"Real charge={charge}", ";", f"Mult={mult}"
@@ -330,7 +330,7 @@ class qprep:
         Returns:
             list: Path to generated SDF file
         """
-        sdf_path = f"{file.split('.pdb')[0]}.sdf"
+        sdf_path = str(Path(file).with_suffix(".sdf"))
         command = ["obabel", "-ipdb", file, "-osdf", f"-O{sdf_path}"]
         subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return [sdf_path]
@@ -356,7 +356,7 @@ class qprep:
             Uses lowest_only, lowest_n and e_threshold_qprep settings to
             filter conformers if specified.
         """
-        sdf_name = os.path.basename(Path(sdf_file)).split(".")[0]
+        sdf_name = Path(sdf_file).stem
         
         # Determine conformer filtering criteria
         low_check = self._get_conformer_filter()

@@ -149,7 +149,7 @@ def _extract_file_metadata(file):
     Returns:
         dict: Metadata containing file, program, grid_type, level_of_theory, dispersion, solvation
     """
-    file_name = os.path.basename(Path(file)).split(".")[0]
+    file_name = Path(file).stem
     
     with open(file) as json_file:
         cclib_data = json.load(json_file)
@@ -889,9 +889,6 @@ def _convert_and_save_json(cclib_data, file):
     Returns:
         dict: Converted cclib_data
     """
-    name_path = os.path.basename(Path(file))
-    dir_path = os.path.dirname(Path(file))
-    
     def _convert_ndarrays(obj):
         """Recursively convert all numpy arrays to lists."""
         if isinstance(obj, np.ndarray):
@@ -907,7 +904,7 @@ def _convert_and_save_json(cclib_data, file):
     
     cclib_data = _convert_ndarrays(cclib_data)
     
-    with open(f'{dir_path}/{name_path.split(".")[0]}.json', "w") as outfile:
+    with Path(file).with_suffix(".json").open("w") as outfile:
         json.dump(cclib_data, outfile, indent=1)
     
     return cclib_data

@@ -758,7 +758,28 @@ def load_variables(kwargs, aqme_module, create_dat=True):
             os.chdir(self.initial_dir)
             sys.exit()
     
+    try:
+        validate_input_stems(self.files)
+    except ValueError as exc:
+        if not create_dat:
+            raise
+        self.log.write(f"\nx  {exc}")
+        self.log.finalize()
+        sys.exit(1)
     return self
+
+
+def validate_input_stems(files):
+    """Reject inputs that would write the same output basename."""
+    seen = {}
+    for file in files:
+        key = Path(file).stem.casefold()
+        if key in seen:
+            raise ValueError(
+                f"Inputs {seen[key]} and {file} have the same output basename. "
+                "Rename them to unique basenames before running AQME together."
+            )
+        seen[key] = file
 
 
 def read_file(initial_dir, w_dir, file):
