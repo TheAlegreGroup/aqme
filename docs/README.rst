@@ -327,7 +327,11 @@ Requires the pytest library.
 .. code-block:: shell
 
    cd path/to/aqme/source/code
-   pytest -v
+   python scripts/run_tests.py -v
+
+Tests run in a disposable copy of the source and fixtures. The launcher prints
+the external directory containing test reports; AQME execution outputs stay
+outside the checkout.
 
 .. tests-end
 

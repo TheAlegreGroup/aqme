@@ -69,14 +69,12 @@ jobs:
           
           export OMP_NUM_THREADS=1
           echo "nproc: $(nproc)"; python -c "import os; print('cpu_count:', os.cpu_count())"
-          python -m pytest -v --durations=20 --cov=aqme --cov-report=xml
-          rm -r /tmp/*
-          cp -r * /tmp
+          python scripts/run_tests.py --artifacts /tmp/aqme-test-artifacts -v --durations=20 --cov=aqme
       - persist_to_workspace:
-          root: /tmp
+          root: /tmp/aqme-test-artifacts
           paths:
             - coverage.xml
-            - aqme
+            - junit.xml
 
   # the codecov orb doesn't work with the miniconda docker, so the coverage report
   # needs to be stored and loaded in a new job using a python docker
