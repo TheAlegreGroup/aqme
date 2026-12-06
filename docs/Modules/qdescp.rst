@@ -19,6 +19,12 @@ GFN2-xTB supplies additional electronic and reactivity descriptors. With the
 default ``geom_opt=True``, geometries are first optimized with GFN2-xTB through
 FAMEX/TBLITE. Steric descriptors use the resulting geometries.
 
+``nprocs`` sets the maximum number of concurrent descriptor conformer jobs
+(8 by default). Conformers from one SDF can share this pool with conformers from
+other inputs. Each native xTB descriptor calculation uses one CPU thread.
+Geometry records are prepared in input order, and AQME prints each molecule's
+messages together in input order. ``debug=True`` runs descriptor jobs serially.
+
 The overall workflow is summarized in this figure:
 
 .. |QDESCP_scheme| image:: images/QDESCP_scheme.png

@@ -14,6 +14,8 @@ FAST_FILES = {
     "test_qprep_energy_selection.py", "test_qprep_orca_output.py", "test_rms_preparation.py",
     "test_truncated_qm_outputs.py",
     "test_reproducibility.py",
+    "test_parallel_work_and_logs.py",
+    "test_qdescp_conformer_parallelism.py",
 }
 
 

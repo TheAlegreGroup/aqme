@@ -191,7 +191,8 @@ def _build_fullcheck_dataframe(files):
     Returns:
         pd.DataFrame: DataFrame with file metadata
     """
-    df_fullcheck = pd.DataFrame(
+    return pd.DataFrame.from_records(
+        [_extract_file_metadata(file) for file in files],
         columns=[
             "file",
             "program",
@@ -202,20 +203,6 @@ def _build_fullcheck_dataframe(files):
         ]
     )
     
-    for file in files:
-        metadata = _extract_file_metadata(file)
-        df_fullcheck.loc[len(df_fullcheck.index)] = [
-            metadata["file"],
-            metadata["program"],
-            metadata["grid_type"],
-            metadata["level_of_theory"],
-            metadata["dispersion"],
-            metadata["solvation"],
-        ]
-    
-    return df_fullcheck
-
-
 def _generate_fullcheck_report(df_fullcheck):
     """Generate full check analysis report text.
     

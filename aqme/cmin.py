@@ -93,6 +93,8 @@ from aqme.utils import (
     set_destination,
     famex_ref,
     is_nested_call,
+    run_with_log_buffer,
+    emit_task_log,
 )
 from aqme.csearch.utils import _translate_constraint_indices
 from aqme.filter import conformer_filters, cluster_conformers
@@ -1006,16 +1008,21 @@ class cmin:
         else:
             executor = concurrent.futures.ThreadPoolExecutor(max_workers=nprocs)
             submit = lambda task: executor.submit(
-                self._optimize_with_famex, *task, constraints
+                run_with_log_buffer, self._optimize_with_famex,
+                self.args.log, *task, constraints
             )
 
         with executor:
             futures_list = [submit(task) for task in tasks]
+            # Flush only after all worker output suppression contexts have ended.
+            concurrent.futures.wait(futures_list)
 
             # Preserve input order for equal energies, regardless of completion order.
             for future in futures_list:
                 try:
                     result = future.result()
+                    if not use_processes:
+                        result = emit_task_log(result, self.args.log)
                     if result is not None:
                         if use_processes:
                             mol_data, energy, ok, message = result

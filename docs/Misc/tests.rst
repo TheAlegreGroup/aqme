@@ -80,3 +80,53 @@ and automatic atomic target columns have a deterministic order.
 Reproducible ordering does not guarantee bitwise agreement across different
 RDKit, optimizer, model, compiler, hardware, or BLAS versions. Validate chemistry
 and energy tolerances as well as conformer counts when changing methodology.
+
+Parallel work and measured costs
+-------------------------------
+
+QDESCP uses one pool bounded by ``nprocs`` across individual conformers, including
+conformers from a single SDF. Preserved geometry records are written in input
+order before descriptor readers start. AQME worker messages are buffered and
+printed in molecule order after the workers finish; progress indicators and
+third-party output are separate from those AQME messages.
+
+CSEARCH and CMIN can parallelize independent RMS matrix blocks. Each process
+loads the prepared molecules once, and blocks transport conformer-pair indices.
+Single-CPU calls and existing worker threads keep these comparisons local to
+avoid nested pools. Spawn and forkserver use a higher workload threshold and
+check that the calling script can safely start child processes.
+
+Greedy conformer acceptance depends on previously accepted structures, and
+QCORR duplicate references depend on earlier accepted calculations. These
+decisions and file movements remain ordered. QCORR's metadata table is assembled
+in one allocation. Threaded metadata reads did not improve the local 300-file
+benchmark, so this stage does not create an additional pool.
+
+Illustrative measurements on Windows with Python 3.14.10 (6 December 2026):
+
+.. list-table:: Local measurements; timings depend on workload and hardware
+   :header-rows: 1
+
+   * - Work
+     - Comparison
+     - Seconds
+   * - Average 25 conformers, 80 properties
+     - Repeated JSON reads / reused records
+     - 0.231 / 0.0042
+   * - 780 heavy-atom RMS pairs
+     - Repeated hydrogen removal / prepared molecules
+     - 0.055 / 0.015
+   * - QCORR metadata for 300 files
+     - Repeated DataFrame appends / records construction
+     - 0.221 / 0.033
+   * - Native descriptors for six methane conformers, fixed geometries
+     - One worker / three workers
+     - 3.10 / 1.23
+   * - 210,925 RMS pairs
+     - One worker / two workers
+     - 4.19 / 3.64
+
+The native descriptor comparison retained identical HOMO values. Tests also
+compare energies, orbital values, IP and SASA across worker counts. These stage
+measurements do not imply the same acceleration for geometry optimization or
+an entire AQME workflow; use the profiling wrapper with representative inputs.

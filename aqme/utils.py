@@ -19,6 +19,7 @@ import math
 import json
 import platform
 from importlib.metadata import PackageNotFoundError, version
+from contextvars import ContextVar
 from pathlib import Path
 from rdkit.Chem.rdMolAlign import GetBestRMS, AlignMol
 from rdkit.Chem.rdmolops import RemoveHs
@@ -152,6 +153,30 @@ def load_from_yaml(self):
     return self, txt_yaml
 
 
+_task_log_buffer = ContextVar("aqme_task_log_buffer", default=None)
+
+
+def run_with_log_buffer(function, log, *args):
+    """Keep a worker's AQME messages together without redirecting stdout."""
+    messages = []
+    token = _task_log_buffer.set((log, messages))
+    try:
+        return blocking_wrapper(function, *args), messages, None
+    except BaseException as exc:
+        return None, messages, exc
+    finally:
+        _task_log_buffer.reset(token)
+
+
+def emit_task_log(outcome, log):
+    result, messages, error = outcome
+    for message in messages:
+        log.write(message)
+    if error is not None:
+        raise error
+    return result
+
+
 class Logger:
     """Wrapper class for file-based logging with console output.
     
@@ -185,6 +210,10 @@ class Logger:
         Args:
             message (str): Text to log
         """
+        capture = _task_log_buffer.get()
+        if capture is not None and capture[0] is self:
+            capture[1].append(message)
+            return
         try:
             self.log.write(f"{message}\n")
         except AttributeError:
@@ -196,6 +225,9 @@ class Logger:
         
         Safely closes file handle. Does nothing if file logging is disabled.
         """
+        capture = _task_log_buffer.get()
+        if capture is not None and capture[0] is self:
+            return  # The parent owns the shared file and flushes this task first.
         try:
             self.log.close()
         except AttributeError:
@@ -717,8 +749,8 @@ def _create_logger(self, aqme_module, logger_1, logger_2, txt_yaml, error_setup)
     
     # Write header
     if not is_nested_call():
-        self.log.write(f"AQME v {aqme_version} {time_run} \nCitation: {aqme_ref}\n")
-        self.log.write("Reproducibility settings: " + json.dumps(runtime_metadata(self, aqme_module), sort_keys=True, default=str))
+        settings = json.dumps(runtime_metadata(self, aqme_module), sort_keys=True, default=str)
+        self.log.write(f"AQME v {aqme_version} {time_run} \nCitation: {aqme_ref}\nReproducibility settings: {settings}")
         if aqme_module == "qdescp":
             self.log.write(f"QDESCP is used for descriptor generation, please cite:\n{qdescp_ref}\n")
             if getattr(self, "geom_opt", True):
@@ -810,23 +842,21 @@ def validate_input_stems(files):
 
 
 def read_file(initial_dir, w_dir, file):
-    """Read file and return all lines.
-    
-    Changes to working directory, reads file, then returns to initial directory.
+    """Read lines without changing the process-wide working directory.
     
     Args:
-        initial_dir (Path): Directory to return to after reading
+        initial_dir (Path): Retained for compatibility; the current directory is unchanged
         w_dir (Path): Directory containing the file
         file (str): Filename to read
     
     Returns:
         list: Lines from the file (including newline characters)
     """
-    os.chdir(w_dir)
-    with open(file, "r") as outfile:
+    path = Path(file)
+    if not path.is_absolute():
+        path = Path(w_dir) / path
+    with path.open("r") as outfile:
         outlines = outfile.readlines()
-    os.chdir(initial_dir)
-    
     return outlines
 
 

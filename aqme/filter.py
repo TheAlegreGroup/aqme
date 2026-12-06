@@ -20,6 +20,18 @@ from aqme.utils import periodic_table, get_conf_RMS
 # (measured: below this the pool is up to 6x slower, above it starts to pay off)
 MIN_PAIRS_FOR_POOL = 2000
 
+_rms_worker_mols = None
+
+
+def _initialize_rms_worker(mol_data):
+    global _rms_worker_mols
+    _rms_worker_mols = [Chem.Mol(data) for data in mol_data]
+
+
+def _rms_distance_block(pairs):
+    return [get_conf_RMS(Chem.Mol(_rms_worker_mols[i]), _rms_worker_mols[j], -1, -1, False, 100)
+            for i, j in pairs]
+
 
 def get_pmi_tuple(mol):
     """Return the three principal moments of inertia for a molecule."""
@@ -534,8 +546,15 @@ def compute_pairwise_rms_distances(self, mols):
     # Hydrogen removal is independent of the pair. Do it N times instead of
     # twice for every one of the N*(N-1)/2 comparisons.
     rms_mols = [Chem.RemoveHs(mol) for mol in mols] if self.args.heavyonly else mols
+    workers = max(1, int(self.args.nprocs or 1))
+    uses_fork = multiprocessing.get_start_method() == "fork"
+    min_pairs = MIN_PAIRS_FOR_POOL if uses_fork else max(MIN_PAIRS_FOR_POOL, 200000)
+    safe_pool = True
+    if not uses_fork and workers > 1 and len(pairs) >= min_pairs:
+        from aqme.cmin import _spawn_is_safe
+        safe_pool = _spawn_is_safe()
 
-    if in_worker_thread or len(pairs) < MIN_PAIRS_FOR_POOL:
+    if workers == 1 or in_worker_thread or len(pairs) < min_pairs or not safe_pool:
         # get_conf_RMS leaves its first argument aligned to the second one. In a
         # pool that happens on a pickled copy, so the probe is copied here to
         # keep the caller's conformers untouched (heavyonly already copies them)
@@ -547,9 +566,11 @@ def compute_pairwise_rms_distances(self, mols):
             for i, j in pairs
         ]
 
-    args = [(rms_mols[i], rms_mols[j], -1, -1, False, 100) for i, j in pairs]
-    with multiprocessing.Pool(processes=self.args.nprocs) as pool:
-        return pool.starmap(get_conf_RMS, args)
+    blocks = [pairs[start:start + 128] for start in range(0, len(pairs), 128)]
+    data = [mol.ToBinary(Chem.PropertyPickleOptions.CoordsAsDouble) for mol in rms_mols]
+    with multiprocessing.Pool(processes=min(workers, len(blocks)), initializer=_initialize_rms_worker,
+                              initargs=(data,)) as pool:
+        return [distance for block in pool.map(_rms_distance_block, blocks) for distance in block]
 
 
 def determine_cluster_points(self, program, sample, name):

@@ -208,7 +208,6 @@ from aqme.csearch.utils import (
 )
 from aqme.csearch.templates import check_metal_neigh, template_embed
 from aqme.utils import (
-    blocking_wrapper,
     check_crest,
     check_dependencies,
     check_xtb,
@@ -611,12 +610,14 @@ class csearch:
             job_inputs (list): List of job configurations
             progress_bar (IncrementalBar): Progress tracking
         """
+        from aqme.utils import run_with_log_buffer, emit_task_log
         with futures.ThreadPoolExecutor(max_workers=self.args.nprocs) as executor:
             csearch_nprocs = 1
             future_tasks = [
                 executor.submit(
-                    blocking_wrapper,
+                    run_with_log_buffer,
                     self.compute_confs,
+                    self.args.log,
                     job_input,
                     progress_bar,
                     csearch_nprocs
@@ -625,12 +626,12 @@ class csearch:
             ]
 
             # Wait for all tasks to complete
-            done, _ = futures.wait(future_tasks, return_when=futures.ALL_COMPLETED)
+            futures.wait(future_tasks, return_when=futures.ALL_COMPLETED)
 
             # Handle exceptions
-            for future in done:
+            for future in future_tasks:
                 try:
-                    future.result()  # Raises any exceptions caught during execution
+                    emit_task_log(future.result(), self.args.log)
                 except Exception as e:
                     self.success = False
                     self.args.log.write(f"CSEARCH raised an exception: {e}")

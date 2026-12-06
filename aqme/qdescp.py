@@ -108,12 +108,13 @@ from aqme.utils import (
     check_dependencies,
     set_destination,
     load_sdf,
-    blocking_wrapper,
     nested_call,
     get_files,
     get_smiles_columns,
     read_csv_header,
     validate_input_stems,
+    run_with_log_buffer,
+    emit_task_log,
 )
 from aqme.qdescp_utils import (
     assign_prefix_atom_props,
@@ -616,30 +617,30 @@ class qdescp:
         # multiprocessing to accelerate and make QDESCP reproducible (since xTB uses 1 processor to be reproducible)
         if not self.args.debug: # errors and try/excepts are not shown in multithreading
             with futures.ThreadPoolExecutor(max_workers=self.args.nprocs) as executor:
-                # Submit all tasks at once
-                future_tasks = [
-                    executor.submit(
-                        blocking_wrapper,
-                        self.gather_files_and_run,
-                        destination,
-                        file,
-                        descp_dict['atom_props'],
-                        smarts_targets,
-                        bar
-                    )
-                    for file in qdescp_files
-                ]
+                # Prepare files in input order and use one shared pool for all
+                # conformers, including those belonging to a single input SDF.
+                future_tasks = []
+                for file in qdescp_files:
+                    for job in self._prepare_descriptor_jobs(file, destination):
+                        future_tasks.append((executor.submit(
+                            run_with_log_buffer, self._run_descriptor_job,
+                            self.args.log, job, destination, descp_dict['atom_props'], smarts_targets,
+                        ), job['last']))
                 
                 # Wait for all tasks to complete
-                done, _ = futures.wait(future_tasks, return_when=futures.ALL_COMPLETED)
+                futures.wait([future for future, _ in future_tasks], return_when=futures.ALL_COMPLETED)
 
                 # Handle results & exceptions
-                for future in done:
+                for future, last in future_tasks:
                     try:
-                        future.result()  # Raises any exception from the thread
+                        if emit_task_log(future.result(), self.args.log) is False:
+                            self.success = False
                     except Exception as e:
                         self.success = False
                         self.args.log.write(f"QDESCP raised an exception: {e}\n")
+                    finally:
+                        if last:
+                            bar.next()
 
                 # When this point is reached, ALL tasks have finished (successfully or not)
         else:
@@ -651,6 +652,39 @@ class qdescp:
         if self.args.boltz:
             #AQME-ROBERT workflow: Combines the descriptor data from qdescp CSVs with the input CSV and saves the result.
             _ = self.get_boltz_n_save_csv(destination,qdescp_files,descp_dict,boltz_dir,smarts_targets)
+
+
+    def _prepare_descriptor_jobs(self, file, destination):
+        """Prepare conformers serially so preserved CMIN SDF records stay ordered."""
+        try:
+            path = Path(file)
+            xyzs, charges, mults = self._get_conformer_data(file, path.stem, path.suffix[1:])
+            if not xyzs or len(xyzs) != len(charges) or len(xyzs) != len(mults):
+                raise ValueError(f"No complete conformer geometries/charge/multiplicity for {file}")
+        except Exception as exc:
+            if file not in self.args.invalid_calcs:
+                self.args.invalid_calcs.append(file)
+            yield {'file': file, 'first': True, 'last': True, 'prepared': (None, [], exc)}
+            return
+        jobs = []
+        for index, (xyz, charge, mult) in enumerate(zip(xyzs, charges, mults)):
+            name = Path(xyz).stem
+            prepared = run_with_log_buffer(self.run_opt_xtb, self.args.log, file, xyz, charge, mult, name, destination)
+            jobs.append({'file': file, 'xyz': xyz, 'charge': charge, 'mult': mult, 'name': name,
+                         'first': index == 0, 'last': index == len(xyzs) - 1, 'prepared': prepared})
+        # A descriptor worker may read the parent CMIN SDF, so finish every
+        # ordered append for this molecule before launching its workers.
+        yield from jobs
+
+
+    def _run_descriptor_job(self, job, destination, atom_props, smarts_targets):
+        if job['first']:
+            self.args.log.write(f"\n\n   ----- {Path(job['file']).stem} -----")
+        prepared = emit_task_log(job['prepared'], self.args.log)
+        return self._process_single_conformer(
+            destination, job['file'], job['xyz'], job['charge'], job['mult'], job['name'],
+            atom_props, smarts_targets, prepared_properties=prepared,
+        )
 
 
     def initial_xtb_check(self):
@@ -1901,7 +1935,7 @@ class qdescp:
         return xyz_files, xyz_charges, xyz_mults
         
     def _process_single_conformer(self, destination, file, xyz_file, charge, mult,
-                                name_xtb, atom_props, smarts_targets):
+                                name_xtb, atom_props, smarts_targets, prepared_properties=None):
         """Process a single conformer through xTB and property collection.
         
         Args:
@@ -1920,9 +1954,9 @@ class qdescp:
             '.'.join(os.path.basename(Path(file)).split(".")[:-1])
         )
         
-        xtb_passing, xtb_files_props = self.run_opt_xtb(
-            file, xyz_file, charge, mult, name_xtb, destination
-        )
+        if prepared_properties is None:
+            prepared_properties = self.run_opt_xtb(file, xyz_file, charge, mult, name_xtb, destination)
+        xtb_passing, xtb_files_props = prepared_properties
         
         path_name = Path(os.path.dirname(file)).joinpath(
             '.'.join(os.path.basename(Path(file)).split(".")[:-1])
