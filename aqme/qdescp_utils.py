@@ -674,7 +674,7 @@ def calculate_morfeus_descriptors(
     for prop in morfeus_data:
         if isinstance(morfeus_data[prop],list):
             if len(morfeus_data[prop]) == 0:
-                morfeus_data[prop] = [None]*len(morfeus_data["Buried volume"])
+                morfeus_data[prop] = [None] * len(elements)
 
     return morfeus_data
 
@@ -940,7 +940,7 @@ def morfeus_ptb_descps(
     """
     # Initialize electronic properties
     homo = lumo = homo_lumo_gap = dipole_moment = None
-    charges = atom_dipole_vect = bond_orders = {}
+    charges = atom_dipole_modules = bond_orders = None
 
     try:
         # Initialize PTB calculation

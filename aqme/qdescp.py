@@ -1261,7 +1261,9 @@ class qdescp:
         averaged_names = set()
         
         for _, file in enumerate(qdescp_files):
-            if file in self.args.invalid_calcs:
+            if file in self.args.invalid_calcs and not self._find_conformer_jsons(
+                destination, self._get_molecule_name(file)
+            ):
                 continue
                 
             # Process each valid molecule
@@ -1906,7 +1908,7 @@ class qdescp:
                 file, xtb_files_props
             )
             self._descriptor_sdf_by_source[file] = descriptor_sdf
-            self.morfeus_properties(
+            xtb_passing = self.morfeus_properties(
                 path_name, atom_props, smarts_targets,
                 xtb_files_props, charge, mult, file,
                 descriptor_sdf=descriptor_sdf
@@ -1992,7 +1994,7 @@ class qdescp:
             file (str): Original input file path
             
         Returns:
-            None: Results are saved to JSON file
+            bool: Whether descriptors were successfully saved to JSON
             
         Raises:
             FileNotFoundError: If XYZ file is missing
@@ -2010,13 +2012,20 @@ class qdescp:
                 inputs = f.readlines()
         except FileNotFoundError:
             self.args.log.write(f"x  ERROR! The xyz file for {name_initial} was not found. No descriptors will be generated for this system.")
-            return
-        
-        coordinates = [inputs[i].strip().split()[1:] for i in range(2, int(inputs[0].strip()) + 2)]
-        json_data["coordinates"] = coordinates
+            if file not in self.args.invalid_calcs:
+                self.args.invalid_calcs.append(file)
+            return False
 
         # add MORFEUS properties to JSON
         try:
+            n_atoms = int(inputs[0].strip())
+            rows = [line.split() for line in inputs[2:2 + n_atoms]]
+            if n_atoms < 1 or len(rows) != n_atoms or any(len(row) != 4 for row in rows):
+                raise ValueError("Incomplete XYZ geometry")
+            coordinates = [row[1:] for row in rows]
+            if not np.isfinite(np.asarray(coordinates, dtype=float)).all():
+                raise ValueError("Non-finite XYZ coordinates")
+            json_data["coordinates"] = coordinates
             global_properties_morfeus = calculate_morfeus_descriptors(
                 str(xyz_path),
                 self,
@@ -2026,25 +2035,23 @@ class qdescp:
                 name_initial,
                 structure_file=descriptor_sdf,
             )
+            if not np.isfinite(float(global_properties_morfeus.get("total energy"))):
+                raise ValueError("MORFEUS did not return a finite total energy")
             json_data.update(global_properties_morfeus)
+
+            json_data = self.assign_atomic_properties(
+                json_data, name_initial, atom_props, smarts_targets,
+                structure_file=descriptor_sdf,
+            )
+            json_path.parent.mkdir(parents=True, exist_ok=True)
+            with json_path.open("w", encoding="utf-8") as outfile:
+                json.dump(json_data, outfile)
         except Exception as e:
             self.args.log.write(f"x  ERROR! Failed to calculate MORFEUS descriptors for {name_initial}: {e}\n")
             if file not in self.args.invalid_calcs:
                 self.args.invalid_calcs.append(file)
-            return
-
-        # assign atomic properties to the corresponding atoms
-        json_data = self.assign_atomic_properties(
-            json_data,
-            name_initial,
-            atom_props,
-            smarts_targets,
-            structure_file=descriptor_sdf,
-        )
-
-        json_path.parent.mkdir(parents=True, exist_ok=True)
-        with json_path.open("w", encoding="utf-8") as outfile:
-            json.dump(json_data, outfile)
+            return False
+        return True
 
 
     def assign_atomic_properties(
