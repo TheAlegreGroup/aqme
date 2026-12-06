@@ -82,7 +82,6 @@ from pathlib import Path
 import concurrent.futures
 
 from rdkit.Chem import AllChem as Chem
-from rdkit.Chem.PropertyMol import PropertyMol
 from progress.bar import IncrementalBar
 from rdkit.Geometry import Point3D
 
@@ -262,6 +261,13 @@ def _run_famex_worker(mol, conf_name, charge, mult, constraints, program, target
             raise CMINDependencyError(str(exc)) from exc
         message = f"\nx  FAMEX optimisation failed for {conf_name}: {exc}"
         return mol, 0.0, False, message
+
+
+def _run_famex_serialized_worker(mol_data, *args):
+    """Keep molecule, atom and private properties across both process hops."""
+    mol, energy, ok, message = _run_famex_worker(Chem.Mol(mol_data), *args)
+    flags = Chem.PropertyPickleOptions.AllProps | Chem.PropertyPickleOptions.CoordsAsDouble
+    return mol.ToBinary(flags), energy, ok, message
 
 
 class cmin:
@@ -947,7 +953,7 @@ class cmin:
         except ImportError as exc:
             self._abort_backend_dependency_error(exc)
         if ok:
-            outmols.append(PropertyMol(mol))
+            outmols.append(Chem.Mol(mol))
             cenergy.append(energy)
         tasks = tasks[1:]
 
@@ -979,7 +985,9 @@ class cmin:
                 initializer=_init_worker_env,
             )
             submit = lambda task: executor.submit(
-                _run_famex_worker, *task,
+                _run_famex_serialized_worker,
+                task[0].ToBinary(Chem.PropertyPickleOptions.AllProps | Chem.PropertyPickleOptions.CoordsAsDouble),
+                *task[1:],
                 constraints, self.args.program, target, fmax, steps
             )
         else:
@@ -997,12 +1005,13 @@ class cmin:
                     result = future.result()
                     if result is not None:
                         if use_processes:
-                            mol, energy, ok, message = result
+                            mol_data, energy, ok, message = result
+                            mol = Chem.Mol(mol_data)
                             self.args.log.write(message)
                         else:
                             mol, energy, ok = result
                         if ok:
-                            pmol = PropertyMol(mol)
+                            pmol = Chem.Mol(mol)
                             outmols.append(pmol)
                             cenergy.append(energy)
                 except ImportError as exc:
