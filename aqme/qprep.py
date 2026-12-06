@@ -830,6 +830,15 @@ class qprep:
             n_atoms, charge, mult = self._parse_gaussian_output(
                 outlines[resume_line:]
             )
+        else:
+            for line in outlines[resume_line:]:
+                fields = line.split()
+                if 'Number of atoms' in line:
+                    n_atoms = int(fields[-1])
+                elif 'Total Charge' in line:
+                    charge = int(fields[-1])
+                elif 'Multiplicity' in line:
+                    mult = int(fields[-1])
             
         atom_types, cartesians = QM_coords(
             outlines, -1, n_atoms, program, ""
@@ -1062,7 +1071,8 @@ def QM_coords(outlines, min_RMS, n_atoms, program, keywords_line):
         - atom_types (List[str]): List of atomic symbols 
         - cartesians (List[List[float]]): XYZ coordinates for each atom
     """
-    # Only Gaussian supported for now
+    if program == "orca":
+        return _parse_orca_coordinates(outlines, min_RMS, n_atoms)
     if program != "gaussian":
         return [], []
         
@@ -1075,7 +1085,41 @@ def QM_coords(outlines, min_RMS, n_atoms, program, keywords_line):
         
     # Parse coordinates
     return _parse_gaussian_coordinates(outlines, range_lines[0], range_lines[1])
-    
+
+
+def _parse_orca_coordinates(outlines, geometry_index, n_atoms):
+    """Read complete ORCA Cartesian blocks in angstroms, ignoring A.U. blocks."""
+    blocks = []
+    symbols = set(periodic_table())
+    expected_atoms = n_atoms
+    for index, line in enumerate(outlines):
+        header = line.upper()
+        if "CARTESIAN COORDINATES" not in header or not any(
+            unit in header for unit in ("ANGSTROEM", "ANGSTROM")
+        ):
+            continue
+        atom_types, cartesians = [], []
+        for row_index in range(index + 1, len(outlines)):
+            row = outlines[row_index]
+            fields = row.split()
+            if not atom_types and (not fields or set(row.strip()) == {"-"}):
+                continue
+            if len(fields) != 4 or fields[0] not in symbols:
+                break
+            try:
+                xyz = [float(value.replace("D", "E")) for value in fields[1:]]
+            except ValueError:
+                break
+            atom_types.append(fields[0])
+            cartesians.append(xyz)
+        if atom_types and (not expected_atoms or len(atom_types) == expected_atoms):
+            expected_atoms = expected_atoms or len(atom_types)
+            blocks.append((atom_types, cartesians))
+    if not blocks or geometry_index >= len(blocks):
+        return [], []
+    return blocks[geometry_index if geometry_index >= 0 else -1]
+
+
 def _find_coordinate_section(outlines, target_ori, min_RMS, n_atoms):
     """Locate coordinate section in output file.
     
