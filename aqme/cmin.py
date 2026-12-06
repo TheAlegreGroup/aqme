@@ -400,11 +400,21 @@ class cmin:
             if getattr(exc, "name", None) == "ase"
             else install_commands[backend]
         )
+        missing_symmetry = "molsymm" in str(exc).lower()
+        if missing_symmetry:
+            commands = "python -m pip install libmolsymm"
         message = (
             f"\nx  Required dependencies for CMIN backend '{backend}' are missing "
             f"or could not be loaded. Install them in the AQME environment with:\n   {commands}"
         )
-        if backend == "tblite" and sys.platform == "win32":
+        if missing_symmetry:
+            message += (
+                "\n   libmolsymm is a native FAMEX dependency. A C++20 compiler is "
+                "required when no wheel matches your Python/platform. On Windows, "
+                "install Microsoft C++ Build Tools with the Desktop development "
+                "with C++ workload, then retry from its developer prompt."
+            )
+        elif backend == "tblite" and sys.platform == "win32":
             message += (
                 "\n   TBLITE has no prebuilt Windows wheels on PyPI. "
                 "Use the conda-forge Python package to avoid compiling it from source."

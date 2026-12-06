@@ -161,11 +161,26 @@ Installation of extra requirements
 ++++++++++++++++++++++++++++++++++
 
 The YAML environment includes the xTB executable, TBLITE, and the TBLITE Python
-bindings. Install FAMEX to use CMIN:
+bindings. FAMEX is required for CMIN and for QDESCP's default geometry
+optimization (``geom_opt=True``). Install it with:
 
 .. code-block:: shell
 
    python -m pip install famex
+
+FAMEX depends on the native ``libmolsymm`` package. If no wheel matches the
+Python version and operating system, pip builds it from source and needs a
+`C++20 compiler <https://github.com/rlaplaza-lab/libmolsymm>`__. As checked on
+6 December 2026, PyPI does not provide a Python 3.14 Windows wheel for
+``libmolsymm``. Before installing FAMEX on this platform, install
+`Microsoft C++ Build Tools <https://learn.microsoft.com/en-us/cpp/build/vscpp-step-0-installation>`__
+with the **Desktop development with C++** workload. Open its developer prompt,
+activate the AQME environment, and run the pip command above. On Debian/Ubuntu,
+install ``build-essential`` before source builds; on macOS, install the Xcode
+command line tools. CMake is provided by pip's isolated build dependencies.
+
+QDESCP with ``geom_opt=False`` uses the supplied geometries and does not require
+FAMEX. This skips optimization rather than replacing it with another optimizer.
 
 CREST is an optional additional installation for workflows that require it
 (macOS and Linux):
