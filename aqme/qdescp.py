@@ -553,8 +553,7 @@ class qdescp:
                 for attr, n in [('constraints_atoms', 1), ('constraints_dist', 2),
                                 ('constraints_angle', 3), ('constraints_dihedral', 4)]:
                     for c in getattr(self.args, attr, []):
-                        indices = [c[0]] if attr == 'constraints_atoms' and not isinstance(c, (list, tuple)) else \
-                                  ([c] if not isinstance(c, (list, tuple)) else list(c)[:n])
+                        indices = list(c)[:n] if isinstance(c, (list, tuple, np.ndarray)) else [c]
                         for idx in indices:
                             if int(idx) not in map_to_idx_check:
                                 self.args.log.write(

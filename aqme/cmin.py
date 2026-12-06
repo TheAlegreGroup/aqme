@@ -35,6 +35,9 @@ General
      Convergence criterion (max force, eV/Å) for the BFGS optimizer in FAMEX.
    opt_steps : int, default=1000
      Maximum number of BFGS steps.
+   constraints_atoms : list, default=[]
+     Frozen atoms as [AT1, AT2, ...] or [[AT1], [AT2], ...]. Use atom-map
+     numbers for mapped molecules, otherwise zero-based atom indices.
    constraints_dist : list of lists, default=[]
      Distance constraints for FAMEX FixInternals as [[AT1,AT2,DIST], ...].
    constraints_angle : list of lists, default=[]
@@ -517,6 +520,22 @@ class cmin:
         if len(constraints) == 0:
             return []
 
+        if n_indices == 1:
+            constraints = [
+                list(item) if isinstance(item, (list, tuple, np.ndarray)) else [item]
+                for item in constraints
+            ]
+            for item in constraints:
+                if len(item) != 1:
+                    raise ValueError("constraints_atoms entries must specify exactly one atom")
+                try:
+                    index = int(item[0])
+                    if index != float(item[0]):
+                        raise ValueError
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ValueError("constraints_atoms must contain integer atom indices") from exc
+                item[0] = index
+
         map_to_idx = self._get_atom_map_to_idx(mol)
         if map_to_idx:
             return _translate_constraint_indices(
@@ -583,8 +602,9 @@ class cmin:
         
         constraints_angle = self._as_constraint_list(getattr(self.args, "constraints_angle", []))
         constraints_dihedral = self._as_constraint_list(getattr(self.args, "constraints_dihedral", []))
+        constraints_atoms = self._as_constraint_list(getattr(self.args, "constraints_atoms", []))
 
-        if not any(len(c) > 0 for c in [constraints_dist, constraints_angle, constraints_dihedral]):
+        if not any(len(c) > 0 for c in [constraints_atoms, constraints_dist, constraints_angle, constraints_dihedral]):
             return None
 
         n_atoms = mol.GetNumAtoms()
@@ -592,14 +612,20 @@ class cmin:
         constraints_dist = self._prepare_constraint_indices(mol, constraints_dist, 2)
         constraints_angle = self._prepare_constraint_indices(mol, constraints_angle, 3)
         constraints_dihedral = self._prepare_constraint_indices(mol, constraints_dihedral, 4)
+        constraints_atoms = self._prepare_constraint_indices(mol, constraints_atoms, 1)
 
         specs = []
+        frozen_indices = sorted({item[0] for item in constraints_atoms})
+        if any(index < 0 or index >= n_atoms for index in frozen_indices):
+            raise ValueError(f"constraints_atoms contains an atom index outside 0..{n_atoms - 1}")
+        if frozen_indices:
+            specs.append("fix " + ",".join(str(index) for index in frozen_indices))
         self._add_fixinternals_specs(specs, constraints_dist, 2, "bond", "constraints_dist", n_atoms)
         self._add_fixinternals_specs(specs, constraints_angle, 3, "angle", "constraints_angle", n_atoms)
         self._add_fixinternals_specs(specs, constraints_dihedral, 4, "dihedral", "constraints_dihedral", n_atoms)
 
         constraints_str = "; ".join(specs)
-        self.args.log.write(f"\n   Applying FAMEX FixInternals constraints: {constraints_str}")
+        self.args.log.write(f"\n   Applying FAMEX constraints: {constraints_str}")
         return constraints_str
 
     def _optimize_with_famex(self, mol, conf_name, charge, mult, constraints=None):
