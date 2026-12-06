@@ -547,12 +547,7 @@ class qcorr:
         errortype = "none"
 
         # Count imaginary frequencies
-        initial_ifreqs = 0
-        for freq in cclib_data["vibfreqs"]:
-            if float(freq) < 0 and abs(float(freq)) > abs(
-                float(self.args.ifreq_cutoff)
-            ):
-                initial_ifreqs += 1
+        initial_ifreqs = len(self._significant_imaginary_modes(cclib_data))
 
         # exclude TS imag frequency
         if (
@@ -916,6 +911,14 @@ class qcorr:
 
         return termination, errortype, cclib_data, file
 
+    def _significant_imaginary_modes(self, cclib_data):
+        """Use the same strict cutoff for diagnosis and geometry corrections."""
+        cutoff = abs(float(self.args.ifreq_cutoff))
+        return [
+            mode for mode, freq in enumerate(cclib_data["vibfreqs"])
+            if float(freq) < -cutoff
+        ]
+
     def fix_imag_freqs(self, cclib_data, cartesians):
         """
         Fixes undersired (extra) imaginary frequencies from QM calculations. This function multiplies the imaginary normal mode vectors by the selected amplitude (0.2 is the default amplitude in the pyQRC script from GitHub, user: bobbypaton).	By default, all the extra imaginary modes are used (i.e. in calculations with three	extra imaginary frequencies, all the three modes will be used to displace the atoms). This can be tuned with the --ifreq_cutoff option (i.e. only use freqs lower than -50 cm-1).
@@ -933,30 +936,19 @@ class qcorr:
             New set of cartesian coordinates generated after displacing the original coordinates along the normal modes of the corresponding imaginary frequencies
         """
 
-        shift = []
+        modes = self._significant_imaginary_modes(cclib_data)
+        if cclib_data["metadata"]["ground or transition state"] == "transition_state" and modes:
+            # Keep the reaction mode even if the input modes are not sorted.
+            reaction_mode = min(modes, key=lambda mode: float(cclib_data["vibfreqs"][mode]))
+            modes.remove(reaction_mode)
 
-        # could get rid of atomic units here, if zpe_rat definition is changed
-        for mode, _ in enumerate(cclib_data["vibfreqs"]):
-            # moves along all imaginary freqs (ignoring the TS imag freq, assumed to be the most negative freq)
-            if (
-                mode == 0
-                and cclib_data["metadata"]["ground or transition state"]
-                == "transition_state"
-            ):
-                shift.append(0.0)
-            else:
-                if cclib_data["vibfreqs"][mode] < 0.0:
-                    shift.append(float(self.args.amplitude_ifreq))
-                else:
-                    shift.append(0.0)
-
-            # The starting geometry is displaced along each normal mode according to the random shift
+        for mode in modes:
             for atom in range(0, cclib_data["natom"]):
                 for coord in range(0, 3):
                     cartesians[atom][coord] = (
                         cartesians[atom][coord]
                         + cclib_data["vibdisps"][mode][atom][coord]
-                        * shift[mode]
+                        * float(self.args.amplitude_ifreq)
                     )
 
         return cartesians
