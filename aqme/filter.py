@@ -8,6 +8,7 @@ import shutil
 import threading
 from pathlib import Path
 import multiprocessing
+import math
 from rdkit import Chem
 from rdkit.Chem import rdMolTransforms, Descriptors, rdMolDescriptors
 from rdkit.ML.Cluster import Butina
@@ -588,36 +589,41 @@ def determine_cluster_points(self, program, sample, name):
 
 
 def adjust_cluster_threshold(dists, num_mols, cluster_points):
-    """Automatically adjust clustering threshold to reach target cluster count.
-    
-    Uses Butina clustering algorithm and iteratively adjusts threshold until
-    the number of clusters matches the target. Higher threshold = fewer clusters.
-    
-    Args:
-        dists (list): Pairwise RMS distances
-        num_mols (int): Number of molecules to cluster
-        cluster_points (int): Target number of clusters
-    
-    Returns:
-        tuple: (clusters, final_threshold)
+    """Search distance thresholds with a finite bound on clustering calls.
+
+    Cluster counts can skip the requested value, particularly for identical
+    conformers. Return the closest partition visited when no exact match is
+    found, preferring extra clusters over too few on a tie.
     """
-    # Threshold: elements within this range are considered neighbors
-    # Higher threshold = fewer clusters
-    cluster_thr = 1.5
-    
-    clusts = Butina.ClusterData(dists, num_mols, cluster_thr, isDistData=True, reordering=True)
-    
-    # Increase threshold if too many clusters
-    while len(clusts) > cluster_points:
-        cluster_thr = cluster_thr * 1.02  # increase by 2%
-        clusts = Butina.ClusterData(dists, num_mols, cluster_thr, isDistData=True, reordering=True)
-    
-    # Decrease threshold if too few clusters
-    while len(clusts) < cluster_points:
-        cluster_thr = cluster_thr * 0.98  # decrease by 2%
-        clusts = Butina.ClusterData(dists, num_mols, cluster_thr, isDistData=True, reordering=True)
-    
-    return clusts
+    if num_mols == 0:
+        return ()
+    if cluster_points < 1:
+        raise ValueError("The target number of conformer clusters must be positive.")
+    target = min(cluster_points, num_mols)
+    if any(not math.isfinite(distance) or distance < 0 for distance in dists):
+        raise ValueError("Conformer RMS distances must be finite and nonnegative.")
+
+    # Butina's neighbor graph only changes at one of these distances. Searching
+    # indices avoids underflow and never retries the same threshold.
+    thresholds = sorted({0.0, *dists})
+    low, high = 0, len(thresholds) - 1
+    best, best_score = (), (float("inf"), True)
+    while low <= high:
+        mid = (low + high) // 2
+        clusters = Butina.ClusterData(
+            dists, num_mols, thresholds[mid], isDistData=True, reordering=True
+        )
+        count = len(clusters)
+        score = (abs(count - target), count < target)
+        if score < best_score:
+            best, best_score = clusters, score
+        if count == target:
+            return clusters
+        if count > target:
+            low = mid + 1
+        else:
+            high = mid - 1
+    return best
 
 
 def extract_cluster_centroids(mols, clusts, cluster_points):
