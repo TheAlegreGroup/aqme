@@ -84,6 +84,8 @@ from aqme.utils import (
     set_destination,
     periodic_table
 )
+from aqme.charge import resolve_charge_mult, store_charge_mult
+from aqme.atom_indices import write_mapped_sdf
 
 from aqme.csearch.crest import xyzall_2_xyz
 from pathlib import Path
@@ -317,9 +319,13 @@ class qprep:
             sdf_path = str(Path(conf_file).with_suffix(".sdf"))
             command = [
                 "obabel", "-ixyz", conf_file, "-osdf", f"-O{sdf_path}",
-                "--property", f"Real charge={charge}", ";", f"Mult={mult}"
             ]
             subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            mols = list(Chem.SDMolSupplier(sdf_path, removeHs=False))
+            with Chem.SDWriter(sdf_path) as writer:
+                for mol in mols:
+                    if mol is not None:
+                        write_mapped_sdf(writer, store_charge_mult(mol, charge, mult))
             
             sdf_files.append(sdf_path)
             os.remove(conf_file)  # Clean up XYZ file
@@ -782,17 +788,7 @@ class qprep:
         cartesians = mol.GetConformers()[0].GetPositions()
         
         # Get charge
-        try:
-            charge = int(mol.GetProp("Real charge"))
-        except KeyError:
-            charge = Chem.GetFormalCharge(mol)
-            
-        # Get multiplicity
-        try:
-            mult = int(mol.GetProp("Mult"))
-        except KeyError:
-            n_radicals = sum(a.GetNumRadicalElectrons() for a in mol.GetAtoms())
-            mult = int(n_radicals / 2 * 2 + 1)
+        charge, mult = resolve_charge_mult(mol=mol)
             
         return atom_types, cartesians, charge, mult
         
@@ -915,19 +911,7 @@ class qprep:
         Returns:
             tuple: (charge, mult) with defaults applied
         """
-        # Set charge
-        if self.args.charge is not None:
-            charge = self.args.charge
-        elif charge is None:
-            charge = 0
-            
-        # Set multiplicity  
-        if self.args.mult is not None:
-            mult = self.args.mult
-        elif mult is None:
-            mult = 1
-            
-        return charge, mult
+        return resolve_charge_mult(self.args.charge, self.args.mult, file_charge=charge, file_mult=mult)
 
 
     def check_level_of_theory(self):
