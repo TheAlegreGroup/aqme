@@ -92,6 +92,7 @@ import json
 import re
 import shutil
 import copy
+import tempfile
 import concurrent.futures as futures
 import numpy as np
 from progress.bar import IncrementalBar
@@ -483,16 +484,43 @@ class qdescp:
                 return
             qdescp_files = self.initial_csearch_run(destination, qdescp_files)
 
-        if self.args.geom_opt:
-            qdescp_files = self._run_qdescp_cmin(qdescp_files, destination)
-            if len(qdescp_files) == 0:
-                self.args.log.write(
-                    "\nx  WARNING! CMIN did not produce any optimized SDF files."
-                )
-                self.args.log.finalize()
-                sys.exit()
+        # Normalize PDB structures before both CMIN and the descriptor workers.
+        # Keep the converted connectivity available until the entire run ends.
+        with tempfile.TemporaryDirectory(prefix="aqme-qdescp-inputs-") as temp_dir:
+            qdescp_files = self._prepare_pdb_inputs(qdescp_files, temp_dir)
+            if self.args.geom_opt:
+                qdescp_files = self._run_qdescp_cmin(qdescp_files, destination)
+                if len(qdescp_files) == 0:
+                    self.args.log.write(
+                        "\nx  WARNING! CMIN did not produce any optimized SDF files."
+                    )
+                    self.args.log.finalize()
+                    sys.exit()
 
-        self.qdescp_descriptor_workflow(qdescp_files, destination, boltz_dir, smarts_targets)
+            self.qdescp_descriptor_workflow(qdescp_files, destination, boltz_dir, smarts_targets)
+
+
+    def _prepare_pdb_inputs(self, files, temp_dir):
+        """Convert PDB inputs to private SDF files, preserving source files."""
+        prepared = []
+        for index, file in enumerate(files):
+            if Path(file).suffix.lower() != ".pdb":
+                prepared.append(file)
+                continue
+            sdf_file = Path(temp_dir) / str(index) / Path(file).with_suffix(".sdf").name
+            sdf_file.parent.mkdir()
+            try:
+                subprocess.run(
+                    ["obabel", "-ipdb", str(file), "-osdf", f"-O{sdf_file}"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
+                )
+                mols = load_sdf(sdf_file)
+                if not mols or any(mol is None for mol in mols):
+                    raise ValueError("the converted SDF has no valid molecular structure")
+            except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+                self._error_exit(f"Could not convert PDB input {file} to SDF: {exc}")
+            prepared.append(str(sdf_file))
+        return prepared
 
 
     def qdescp_descriptor_workflow(self, qdescp_files, destination, boltz_dir, smarts_targets):
