@@ -4,6 +4,7 @@
 #####################################################.
 
 import os
+from aqme.atom_indices import write_mapped_sdf
 import shutil
 import threading
 from pathlib import Path
@@ -726,7 +727,7 @@ def write_clustered_sdf(self, cluster_mols_sorted, csearch_file):
     # Write filtered conformers
     sdwriter = Chem.SDWriter(f'{csearch_file}')
     for mol in cluster_mols_sorted:
-        sdwriter.write(mol)
+        write_mapped_sdf(sdwriter, mol)
     sdwriter.close()
 
 
