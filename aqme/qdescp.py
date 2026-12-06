@@ -487,6 +487,10 @@ class qdescp:
                 return
             qdescp_files = self.initial_csearch_run(destination, qdescp_files)
 
+        if not qdescp_files:
+            self.success = False
+            return
+
         # Normalize PDB structures before both CMIN and the descriptor workers.
         # Keep the converted connectivity available until the entire run ends.
         with tempfile.TemporaryDirectory(prefix="aqme-qdescp-inputs-") as temp_dir:
@@ -497,8 +501,13 @@ class qdescp:
                     self.args.log.write(
                         "\nx  WARNING! CMIN did not produce any optimized SDF files."
                     )
-                    self.args.log.finalize()
-                    sys.exit(1)
+                    self.success = False
+                    return
+            else:
+                qdescp_files = self._filter_sdf_conformers(qdescp_files, "descriptor calculation")
+            if not qdescp_files:
+                self.success = False
+                return
 
             self.qdescp_descriptor_workflow(qdescp_files, destination, boltz_dir, smarts_targets)
 
@@ -524,6 +533,32 @@ class qdescp:
                 self._error_exit(f"Could not convert PDB input {file} to SDF: {exc}")
             prepared.append(str(sdf_file))
         return prepared
+
+
+    def _filter_sdf_conformers(self, files, stage):
+        """Keep usable structure files; an empty molecule must not abort a batch."""
+        valid = []
+        for file in files:
+            if Path(file).suffix.lower() != '.sdf':
+                valid.append(file)
+                continue
+            try:
+                usable = Path(file).stat().st_size > 0 and any(
+                    mol is not None and mol.GetNumAtoms() > 0 and mol.GetNumConformers() > 0
+                    and np.isfinite(mol.GetConformer().GetPositions()).all()
+                    for mol in Chem.SDMolSupplier(str(file), removeHs=False, sanitize=False)
+                )
+            except (OSError, ValueError, RuntimeError):
+                usable = False
+            if usable:
+                valid.append(file)
+            else:
+                self.args.log.write(
+                    f"\nx  WARNING! No usable conformers in {Path(file).name}; "
+                    f"skipping this molecule before {stage}. Its row will be excluded "
+                    "from the descriptor CSVs."
+                )
+        return valid
 
 
     def qdescp_descriptor_workflow(self, qdescp_files, destination, boltz_dir, smarts_targets):
@@ -911,6 +946,8 @@ class qdescp:
         if self.args.geom_opt:
             cmin_root = self._default_cmin_destination(destination)
             for group in groups:
+                if not group['files']:
+                    continue
                 self.args.log.write(f"\n   ----- CMIN for {group['column']} -----")
                 group['files'] = self._run_qdescp_cmin(
                     group['files'], group['destination'],
@@ -920,12 +957,12 @@ class qdescp:
                     self.args.log.write(
                         f"\nx  WARNING! CMIN did not produce any optimized SDF files for {group['column']}."
                     )
-                    self.args.log.finalize()
-                    sys.exit(1)
 
         # 3. calculate the descriptors and write the CSVs of each SMILES column
         # (inside its QDESCP/<name> folder)
         for group in groups:
+            if not group['files']:
+                continue
             self.args.log.write(f"\n   ----- Descriptors for {group['column']} -----")
             group['boltz_dir'].mkdir(exist_ok=True, parents=True)
             self.args.csv_name = group['csv']
@@ -959,11 +996,13 @@ class qdescp:
 
         for level in ['full', 'denovo', 'interpret']:
             merged_df = input_df.copy()
+            complete_rows = pd.Series(True, index=input_df.index)
             for group in groups:
                 level_csv = Path(group['destination']).joinpath(
                     f"AQME-{name_db}_{level}_{os.path.basename(group['csv'])}"
                 )
                 if not level_csv.exists():
+                    complete_rows[:] = False
                     self.args.log.write(
                         f"\nx  WARNING! {level_csv.name} was not generated, no descriptors "
                         f"from {group['column']} will be included in {os.path.basename(paths[level])}."
@@ -973,11 +1012,21 @@ class qdescp:
                 group_df['code_name'] = group_df['code_name'].astype(str)
                 descp_cols = [col for col in group_df.columns if col not in group['input_cols']]
                 group_df = group_df.drop_duplicates('code_name').set_index('code_name')[descp_cols]
+                complete_rows &= pd.Series(
+                    [str(code) in group_df.index for code in group['row_codes']], index=input_df.index
+                )
                 group_df.columns = [f"{col}_{group['suffix']}" for col in descp_cols]
                 group_df = group_df.reindex(group['row_codes'])
                 group_df.index = merged_df.index
                 merged_df = pd.concat([merged_df, group_df], axis=1)
-            merged_df.to_csv(paths[level], index=None, header=True)
+            if level == 'full' and not complete_rows.all():
+                skipped = input_df.loc[~complete_rows, 'code_name'].astype(str).tolist()
+                self.args.log.write(
+                    f"\nx  WARNING! Excluding rows without descriptors for every SMILES column: {', '.join(skipped)}."
+                )
+                if not complete_rows.any():
+                    self.success = False
+            merged_df.loc[complete_rows].to_csv(paths[level], index=None, header=True)
 
         self._log_success(name_db, csv_basename)
 
@@ -1001,7 +1050,7 @@ class qdescp:
             list: Paths to generated conformer files
             
         Raises:
-            SystemExit: If CSV file not found or conformer generation fails
+            SystemExit: If the input CSV is missing or invalid
         """
         
         if not os.path.exists(qdescp_files[0]):
@@ -1059,20 +1108,20 @@ class qdescp:
         # sharing canonical conformers but carrying different atom-map metadata.
         csearch_files = glob.glob(f'{destination_csearch}/*.sdf')
         qdescp_files = []
-        if csearch_files:
-            df_qdescp = self._read_qdescp_csv()
-            qdescp_files = self._collect_qdescp_csearch_files(
-                destination_csearch, csearch_files, df_qdescp
-            )
+        df_qdescp = self._read_qdescp_csv()
+        qdescp_files = self._collect_qdescp_csearch_files(
+            destination_csearch, csearch_files, df_qdescp
+        )
         if len(qdescp_files) == 0:
             self.args.log.write(f"\nx  WARNING! The CSEARCH conformational search did not produce any results.")
-            self.args.log.finalize()
-            sys.exit(1)
 
         return qdescp_files
 
     def _run_qdescp_cmin(self, qdescp_files, destination, cmin_destination=None):
         """Run the regular CMIN workflow and return its generated SDF files."""
+        qdescp_files = self._filter_sdf_conformers(qdescp_files, "CMIN")
+        if not qdescp_files:
+            return []
         if cmin_destination is None:
             cmin_destination = self._default_cmin_destination(destination)
         cmin_destination = Path(cmin_destination)
@@ -1260,7 +1309,7 @@ class qdescp:
         file_to_code = {}
         rows_by_name = sorted(input_rows, key=lambda row: len(row['code_name']), reverse=True)
 
-        for file in sorted(csearch_files):
+        for file in sorted(self._filter_sdf_conformers(csearch_files, "CMIN/descriptors")):
             file_base = os.path.basename(file)
             for row in rows_by_name:
                 if file_base.startswith(f"{row['code_name']}_"):
@@ -1281,6 +1330,11 @@ class qdescp:
                     self._source_code_names[str(Path(file).resolve())] = code_name
                 continue
             source_files = generation_key_to_files.get(row['generation_key'], [])
+            if not source_files:
+                self.args.log.write(
+                    f"\nx  WARNING! CSEARCH produced no usable conformers for {code_name}; "
+                    "this row will be excluded from the descriptor CSVs."
+                )
             for source_file in source_files:
                 alias_file = self._qdescp_alias_path(
                     destination_csearch,
@@ -1673,11 +1727,17 @@ class qdescp:
         df_full = df_full.copy()
         df_full["code_name"] = df_full["code_name"].astype(str)
         input_df["code_name"] = input_df["code_name"].astype(str)
+
+        missing = input_df.loc[~input_df['code_name'].isin(df_full['code_name']), 'code_name'].tolist()
+        if missing:
+            self.args.log.write(
+                f"\nx  WARNING! Excluding rows without successful descriptor results: {', '.join(missing)}."
+            )
         
         return input_df.merge(
             df_full,
             on="code_name",
-            how="left",
+            how="inner",
             validate="many_to_one",
         )
         
@@ -2313,63 +2373,24 @@ class qdescp:
             stderr=subprocess.DEVNULL, check=True)
     
     def process_aqme_csv(self, name_db):
-        """Process and update AQME CSV result files.
-        
-        This method processes three types of CSV files:
-        - full: All descriptors
-        - denovo: De novo descriptors only
-        - interpret: Interpretable descriptors only
-        
-        For each file:
-        1. Reads original and generated CSVs
-        2. Adds missing entries
-        3. Sorts according to input order
-        4. Fills missing values
-        
-        Args:
-            name_db (str): Database name prefix for output files
-            
-        Note:
-            - Missing entries are filled with group-wise first values
-            - Original file order is preserved
-            - Warns if files are not found
+        """Keep successful descriptor rows in input order without imputing results.
+
+        Duplicate generation results are assigned explicitly to their source rows
+        before averaging. A missing row is a failed calculation, so it must not
+        be reintroduced or filled from another molecule with the same SMILES.
         """
-        # Process each of the three generated CSVs
+        input_df = fix_cols_names(self._read_input_csv())
+        order = {str(code): index for index, code in enumerate(input_df['code_name'])}
         for suffix in ['full', 'denovo', 'interpret']:
-            # Try to read the file with the corresponding suffix
-            base_filename = os.path.basename(self.args.csv_name)
-            csv_file = self._get_output_dir().joinpath(f'AQME-{name_db}_{suffix}_{base_filename}')
-            csv_file = f'{csv_file}'
-            
+            csv_file = self._get_output_dir() / f'AQME-{name_db}_{suffix}_{Path(self.args.csv_name).name}'
             try:
-                # Read the original CSV and the one generated by qdescp.
-                csv_temp = pd.read_csv(f'{self.args.csv_name}')
-                df_temp = pd.read_csv(csv_file)
-
-                # check that code_name and SMILES are written with the right format
-                csv_temp = fix_cols_names(csv_temp)
-                df_temp = fix_cols_names(df_temp)
-
-                # Compare and add missing rows.
-                if len(df_temp) < len(csv_temp):
-                    missing_rows = csv_temp.loc[~csv_temp['code_name'].isin(df_temp['code_name'])]
-                    df_temp = pd.concat(
-                        [df_temp, missing_rows[['code_name', 'SMILES']]],
-                        ignore_index=True,
-                        sort=False
-                    )
-                    missing_rows[['code_name', 'SMILES']].to_csv(csv_file, mode='a', header=False, index=False)
-
-                    # Sort the data according to the order of 'code_name'
-                    order = csv_temp['code_name'].tolist()
-                    df_temp = df_temp.sort_values(by='code_name', key=lambda x: x.map({v: i for i, v in enumerate(order)}))
-                    df_temp = df_temp.fillna(df_temp.groupby('SMILES').transform('first'))
-
-                    # Overwrite the CSV file with the processed data
-                    df_temp.to_csv(csv_file, index=False)
-
+                data = fix_cols_names(pd.read_csv(csv_file))
             except FileNotFoundError:
                 self.args.log.write(f"Not found {csv_file}. Please check if the file was generated correctly.")
+                continue
+            data['code_name'] = data['code_name'].astype(str)
+            data = data.sort_values('code_name', key=lambda values: values.map(order), kind='stable')
+            data.to_csv(csv_file, index=False)
 
 
     def qdescp_nmr_workflow(self, boltz_dir):

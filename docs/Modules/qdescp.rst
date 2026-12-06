@@ -25,6 +25,12 @@ other inputs. Each native xTB descriptor calculation uses one CPU thread.
 Geometry records are prepared in input order, and AQME prints each molecule's
 messages together in input order. ``debug=True`` runs descriptor jobs serially.
 
+If one molecule produces no usable conformers, QDESCP warns and continues with
+the remaining molecules. Rows without successful descriptor results are excluded
+from the output CSVs; the input CSV is preserved. For multiple SMILES columns,
+the combined CSV retains rows with results for every column. If no molecules
+remain, the run ends with a failure status and a warning.
+
 The overall workflow is summarized in this figure:
 
 .. |QDESCP_scheme| image:: images/QDESCP_scheme.png
