@@ -40,6 +40,8 @@ MUTATIONS = (
     ("mapped_hydrogen_removal", "aqme/csearch/crest.py",
      "params.removeHs = False\n    fragments = []", "params.removeHs = True\n    fragments = []",
      "tests/test_atom_identity_boundaries.py::test_crest_aggregate_keeps_h_labels_and_all_constraints"),
+    ("renumber_loses_metadata", "aqme/atom_indices.py", "aligned.SetProp(name, mol.GetProp(name))", "pass",
+     "tests/test_atom_identity_boundaries.py::test_conformer_alignment_preserves_charge_multiplicity_energy_and_name"),
 )
 
 

@@ -1,10 +1,12 @@
 """Check real third-party indexing contracts; no model downloads are needed."""
 
 import os
+import json
 import shutil
 from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
 import pytest
 from rdkit import Chem
 from rdkit.Chem import AllChem
@@ -158,3 +160,26 @@ def test_real_crest_output_restores_numbered_hydrogen(tmp_path, monkeypatch):
         atom = mol.GetAtomWithIdx(atom_map_to_index(mol)[1])
         assert mol.GetNumAtoms() == 9
         assert atom.GetSymbol() == 'H' and atom.GetNeighbors()[0].GetSymbol() == 'O'
+
+
+def test_native_qdescp_csv_keeps_numbered_hydrogens_and_duplicate_rows(tmp_path, monkeypatch):
+    if not all(shutil.which(executable) for executable in ('xtb','obabel')):
+        pytest.skip('Native xTB/OpenBabel required')
+    monkeypatch.chdir(tmp_path)
+    codes = ['hydrogen','duplicate','carbon_h']
+    pd.DataFrame({'code_name':codes, 'SMILES':['C(O[H:1])(C)', 'C(O[H:1])(C)', 'C([H:1])(O)C']}).to_csv('input.csv', index=False)
+    result = qdescp(input='input.csv', qdescp_atoms=[1], geom_opt=False, sample=1,
+                    auto_sample=False, auto_cluster=False, nprocs=2)
+    assert result.success
+    csv = pd.read_csv(next(tmp_path.glob('*_full_input.csv')))
+    assert csv['code_name'].tolist() == codes
+    assert np.isfinite(csv['Atom_1_H_Partial charge']).all()
+    assert csv['Atom_1_H_Partial charge'][0] == csv['Atom_1_H_Partial charge'][1]
+    for code in codes:
+        mol = Chem.SDMolSupplier(str(tmp_path / 'CMIN' / f'{code}_rdkit.sdf'), removeHs=False)[0]
+        index = atom_map_to_index(mol)[1]
+        assert mol.GetAtomWithIdx(index).GetSymbol() == 'H'
+        expected_neighbor = 'C' if code == 'carbon_h' else 'O'
+        assert mol.GetAtomWithIdx(index).GetNeighbors()[0].GetSymbol() == expected_neighbor
+        data = json.loads((tmp_path / 'QDESCP' / f'{code}_rdkit_conf_1.json').read_text())
+        assert data['Atom_1_H_Partial charge'] == data['Partial charge'][index]

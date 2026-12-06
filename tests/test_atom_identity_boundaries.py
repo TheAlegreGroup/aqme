@@ -311,6 +311,20 @@ def test_qdescp_reordered_ensemble_has_one_common_atomic_array_order(tmp_path):
         assert atom_map_to_index(actual)[1] == atom_map_to_index(first)[1]
 
 
+def test_conformer_alignment_preserves_charge_multiplicity_energy_and_name(tmp_path):
+    mol = molecule('C(O[H:1])C')
+    for key, value in {'Real charge':'2', 'Mult':'3', 'Energy':'-12.345', '_Name':'charged_triplet'}.items():
+        mol.SetProp(key, value)
+    actual = align_conformer_atoms(mol, mol)
+    for key in ['Real charge','Mult','Energy','_Name']:
+        assert actual.GetProp(key) == mol.GetProp(key)
+    source = write_sdf(tmp_path / 'triplet.sdf', [mol])
+    obj = qdescp.__new__(qdescp)
+    obj.args = set_options({})
+    _, charges, multiplicities = obj._get_conformer_data(source, 'triplet', 'sdf')
+    assert charges == [2] and multiplicities == [3]
+
+
 def test_xyz_row_mismatch_is_rejected_instead_of_relabeling_coordinates(tmp_path):
     mol = molecule('C(O[H:1])(C)')
     source = write_sdf(tmp_path / 'mol.sdf', [mol])

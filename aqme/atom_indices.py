@@ -133,5 +133,9 @@ def align_conformer_atoms(reference, mol):
     match = target.GetSubstructMatch(query, parameters)
     if match:
         aligned = Chem.RenumberAtoms(mol, list(match))
+        # RDKit renumbers the graph/coordinates but drops molecule properties.
+        # Charge, multiplicity, energy and provenance remain part of the record.
+        for name in mol.GetPropNames(includePrivate=True):
+            aligned.SetProp(name, mol.GetProp(name))
         return refresh_atom_map_metadata(aligned)
     raise ValueError("Conformer connectivity/stereochemistry or mapped-atom identities differ")

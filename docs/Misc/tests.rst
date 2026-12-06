@@ -58,6 +58,8 @@ map preservation. See :doc:`../Quickstart/atom_numbering` for the conventions.
 The mutation smoke check deliberately shifts atom/conformer indices, drops H
 maps, truncates large SDF labels and changes backend dictionary ordering. Each
 fault must produce assertion failures, rather than a collection/setup error.
+It also verifies that atom renumbering cannot silently drop a conformer's
+charge, multiplicity, energy or name.
 
 The assignment is calculated from pytest's collected test IDs, so new tests are
 included automatically. New CSEARCH cases use a small default timing estimate;
