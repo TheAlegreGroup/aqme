@@ -346,8 +346,13 @@ def _remove_ts_bonds_from_diff(diff, isom_data, file):
             for i, ts_idx in enumerate(ts_atoms):
                 for j, ts_idx_2 in enumerate(ts_atoms):
                     if j > i:
-                        diff[int(ts_idx)][int(ts_idx_2)] = 0
-                        diff[int(ts_idx_2)][int(ts_idx)] = 0
+                        from aqme.atom_indices import integer_index
+                        first = integer_index(ts_idx, "TS_atom_idx")
+                        second = integer_index(ts_idx_2, "TS_atom_idx")
+                        if first >= len(diff) or second >= len(diff):
+                            raise ValueError("TS_atom_idx uses zero-based coordinate rows and is out of range")
+                        diff[first][second] = 0
+                        diff[second][first] = 0
     
     return diff
 
@@ -390,6 +395,28 @@ def check_isomerization(isom_data, file):
     
     # Check if any connectivity changed
     isomerized = np.any(diff)
+    # Ordinary geometry checks compare molecular connectivity, not the row
+    # ordering chosen by a QM program. TS exclusions retain their explicit
+    # coordinate-row semantics and must not be remapped by graph matching.
+    if isomerized and isom_data["Initial csv"].empty:
+        from rdkit import Chem
+
+        def connectivity_mol(symbols, matrix):
+            mol = Chem.RWMol()
+            for symbol in symbols:
+                atom = Chem.Atom(symbol)
+                atom.SetNoImplicit(True)
+                mol.AddAtom(atom)
+            for first in range(len(symbols)):
+                for second in range(first + 1, len(symbols)):
+                    if matrix[first][second]:
+                        mol.AddBond(first, second, Chem.BondType.SINGLE)
+            return mol.GetMol()
+
+        initial = connectivity_mol(isom_data["Atoms input"], init_connectivity)
+        final = connectivity_mol(isom_data["Atoms output"], final_connectivity)
+        isomerized = not (initial.GetNumBonds() == final.GetNumBonds()
+                          and final.HasSubstructMatch(initial))
     
     return isomerized
 
