@@ -51,7 +51,8 @@ General
    target : str, default='minima'
      Optimization target for FAMEX. Accepted values: 'minima' and 'ts'.
    freq : bool, default=False
-     If True, calculates vibrational frequencies for conformers surviving filters.
+     If True, calculates vibrational frequencies at the saved geometries after
+     filtering and final clustering, without further optimization.
    prefix : str, default=''
      Prefix added to all output names.
    suffix : str, default=''
@@ -777,47 +778,25 @@ class cmin:
 
     def _calculate_frequencies(self, mol, conf_label, charge, mult):
         """Calculate vibrational frequencies for a given conformer using the FAMEX analysis module."""
-        import famex
+        from famex.backends import create_calculator
         from famex.analysis.frequency import FrequencyAnalysis
 
         self.args.log.write(f"\no  FAMEX frequency calculation [{self.args.program}] ({conf_label})")
 
         try:
             ase_atoms = self._mol_to_ase_atoms(mol, charge, mult)
-            target = self._get_famex_target()
 
-            # Suppress internal FAMEX logs and raw backend outputs during the ENTIRE frequency calculation
+            # Attach the backend directly: even one optimization step can move
+            # this geometry away from the conformer written to the final SDF.
+            lock = cmin._tblite_lock if self.args.program == "tblite" else contextlib.nullcontext()
             with open(os.devnull, "w", encoding="utf-8") as devnull:
-                with contextlib.redirect_stdout(devnull), contextlib.redirect_stderr(devnull):
-                    if self.args.program == "tblite":
-                        with cmin._tblite_lock:
-                            explorer = famex.Explorer(
-                                atoms=ase_atoms,
-                                backend=self.args.program,
-                                target=target,
-                                strategy="local",
-                                default_charge=charge,
-                                default_spin=mult,
-                                verbose=0
-                            )
-                            # Run 1 step to ensure the result dictionary populates "optimized_atoms" with the calculator
-                            res = explorer.run(steps=1)
-                            active_atoms = res["optimized_atoms"]
-                    else:
-                        explorer = famex.Explorer(
-                            atoms=ase_atoms,
-                            backend=self.args.program,
-                            target=target,
-                            strategy="local",
-                            default_charge=charge,
-                            default_spin=mult,
-                            verbose=0
-                        )
-                        res = explorer.run(steps=1)
-                        active_atoms = res["optimized_atoms"]
-
-                    # Perform frequency and normal mode analysis
-                    calc = active_atoms.calc
+                with lock, contextlib.redirect_stdout(devnull), contextlib.redirect_stderr(devnull):
+                    calc = create_calculator(
+                        backend=self.args.program, model_name=None, model_path=None,
+                        device=None, default_charge=charge, default_spin=mult,
+                        charge=charge, mult=mult, needs_hessian=True, verbose=0,
+                    )
+                    active_atoms = ase_atoms
                     freq_analyzer = FrequencyAnalysis(active_atoms, calc, verbose=0)
                     frequencies = freq_analyzer.get_frequencies()
                     normal_modes = freq_analyzer.get_normal_modes() # Returns (3N x M) matrix
@@ -906,6 +885,9 @@ class cmin:
 
             for item in freq_results:
                 fh.write(f"Conformer: {item['conf_label']}\n")
+                if "sdf_file" in item:
+                    fh.write(f"SDF file: {item['sdf_file']}\n")
+                    fh.write(f"SDF record (1-based): {item['sdf_record']}\n")
                 fh.write(f"Negative frequencies: {item['n_negative']}\n")
                 fh.write(f"Frequencies (cm^-1): {item['frequencies']}\n")
                 if item["imaginary_analysis"]:
@@ -1062,16 +1044,6 @@ class cmin:
         # Write filtered conformers
         filtered_mols = [outmols[cid] for cid in selected_cids]
 
-        freq_results = []
-        # Calculate frequencies ONLY for structures that survived the filtering criteria
-        if getattr(self.args, "freq", False):
-            for i, mol in enumerate(filtered_mols):
-                conf_label = f"{self.name}_filtered_conf_{i}"
-                freq_result = self._calculate_frequencies(mol, conf_label, charge, mult)
-                if freq_result is not None:
-                    freq_results.append(freq_result)
-            self._write_frequencies_report(freq_results)
-
         for mol in filtered_mols:
             self.sdwriter.write(mol)
         self.sdwriter.close()
@@ -1090,7 +1062,24 @@ class cmin:
             clustered_mols = cluster_conformers(
                 self, filtered_mols, "rdkit", output_sdf, self.name, int(self.args.sample)
             )
+            filtered_mols = clustered_mols
             final_count = len(clustered_mols)
+
+        # Analyze only the final saved conformers, in their SDF record order.
+        if getattr(self.args, "freq", False):
+            freq_results = []
+            output_sdf = self.cmin_folder / (self.name + self.args.output)
+            # Use the coordinates as serialized in the SDF, including its
+            # coordinate precision, so each report identifies an exact record.
+            saved_mols = mol_from_sdf_or_mol_or_mol2(str(output_sdf), "cmin", self.args)
+            for i, mol in enumerate(saved_mols):
+                conf_label = f"{self.name}_filtered_conf_{i}"
+                freq_result = self._calculate_frequencies(mol, conf_label, charge, mult)
+                if freq_result is not None:
+                    freq_result["sdf_file"] = str(output_sdf)
+                    freq_result["sdf_record"] = i + 1
+                    freq_results.append(freq_result)
+            self._write_frequencies_report(freq_results)
 
         self.args.log.write(
             f"\no  {final_count} conformer(s) written to "

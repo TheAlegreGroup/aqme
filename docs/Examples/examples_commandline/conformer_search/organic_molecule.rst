@@ -50,6 +50,11 @@ generated, 'files' is a list of files that we want to minimize and 'program'
 selects the ``xtb`` backend, which maps to TBLITE. The optimized conformers are
 saved in ``quinine_xtb/quinine_rdkit.sdf``.
 
+Add ``--freq`` to calculate vibrational frequencies at the final saved
+geometries, after filtering and clustering. This analysis does not optimize
+the structures again. ``quinine_xtb/frecuencies.dat`` identifies the SDF file
+and its record number (starting at 1) for each successful frequency calculation.
+
 .. warning:: 
 
    Please notice that shell wildcard arguments need to be provided as strings.
