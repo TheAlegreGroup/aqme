@@ -43,7 +43,7 @@ def test_single_sdf_parallelism_preserves_geometry_records_and_averages(tmp_path
     def geometries(*args):
         paths = []
         for index, mol in enumerate(load_sdf(source)):
-            path = tmp_path / f"molecule_conf_{index}.xyz"
+            path = tmp_path / f"molecule_conf_{index + 1}.xyz"
             Chem.MolToXYZFile(mol, str(path))
             paths.append(str(path))
         return paths, [0] * 3, [1] * 3
@@ -54,7 +54,7 @@ def test_single_sdf_parallelism_preserves_geometry_records_and_averages(tmp_path
         assert [mol.GetProp("record") for mol in saved] == ["0", "1", "2"]
         if barrier is not None:
             barrier.wait()
-        return {"total energy": -1.0, "HOMO": float(Path(xyz).stem.rsplit('_', 1)[1])}
+        return {"total energy": -1.0, "HOMO": float(Path(xyz).stem.rsplit('_', 1)[1]) - 1}
 
     def assign(data, *args, **kwargs):
         data["prefixes_atom_prop"] = []

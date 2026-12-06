@@ -88,7 +88,7 @@ def controlled_descriptors(monkeypatch, tmp_path):
     def geometries(self, file, name, ext):
         xyzs = []
         for index, mol in enumerate(Chem.SDMolSupplier(str(file), removeHs=False)):
-            xyz = tmp_path / f"{name}_conf_{index}.xyz"
+            xyz = tmp_path / f"{name}_conf_{index + 1}.xyz"
             Chem.MolToXYZFile(mol, str(xyz))
             xyzs.append(str(xyz))
         return xyzs, [0] * len(xyzs), [1] * len(xyzs)

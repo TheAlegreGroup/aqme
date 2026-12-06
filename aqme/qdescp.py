@@ -145,6 +145,9 @@ from aqme.qdescp_utils import (
     apply_atom_map_to_mol,
 )
 from aqme.cmin import cmin as CMIN
+from aqme.atom_indices import (
+    align_conformer_atoms, refresh_atom_map_metadata, validate_geometry_order, write_mapped_sdf,
+)
 from aqme.csearch import csearch as CSEARCH
 
 from aqme.csearch.crest import xyzall_2_xyz
@@ -202,6 +205,7 @@ class PropertyCalculator:
         """
         self.args = args
         self._initialized_cmin_outputs = set()
+        self._templates_by_name = {}
         
     def calculate_properties(self, xyz_file, charge, mult, name, destination, source_sdf=None):
         """Run property calculations for a molecule.
@@ -231,6 +235,14 @@ class PropertyCalculator:
             'xyz': dat_dir / f"{name}.xyz",
             'json': dat_dir / f"{name}.json"
         }
+        # A separate structure per conformer is authoritative for descriptor
+        # matching, including geom_opt=False and reordered input ensembles.
+        template = self._build_rdkit_mol_for_conf(str(xyz_file), source_sdf, name)
+        if template is None:
+            return False, {k: str(v) for k, v in files.items()}
+        files['sdf_descriptor'] = dat_dir / f"{name}.sdf"
+        with Chem.SDWriter(str(files['sdf_descriptor'])) as writer:
+            write_mapped_sdf(writer, template)
 
         if not self.args.geom_opt:
             files['sdf_all'], files['sdf_filtered'] = self._get_cmin_sdf_paths(name)
@@ -316,13 +328,19 @@ class PropertyCalculator:
     def _build_rdkit_mol_for_conf(self, xyz_path, source_sdf, conf_name):
         """Build a connectivity-preserving RDKit mol for CMIN optimization."""
         template_mol = None
-        if source_sdf:
+        key = (str(Path(source_sdf).resolve()), conf_name) if source_sdf else None
+        if key in self._templates_by_name:
+            template_mol = Chem.Mol(self._templates_by_name[key])
+        if source_sdf and Path(source_sdf).suffix.lower() == '.sdf' and template_mol is None:
             try:
                 mols = load_sdf(source_sdf)
-                conf_idx = extract_conf_index(conf_name)
+                # OpenBabel and AQME XYZ conformers start at 1.
+                conf_idx = extract_conf_index(conf_name) - 1
                 if 0 <= conf_idx < len(mols):
                     template_mol = Chem.Mol(mols[conf_idx])
-            except Exception:
+                else:
+                    raise ValueError(f"Conformer {conf_name} is outside the SDF record range")
+            except OSError:
                 template_mol = None
 
         if template_mol is None:
@@ -330,10 +348,15 @@ class PropertyCalculator:
             if template_mol is None:
                 return None
 
+        rows = Path(xyz_path).read_text(encoding="utf-8").splitlines()
+        count = int(rows[0])
+        elements = [line.split()[0] for line in rows[2:2 + count]]
+        coordinates = read_xyz_geometry(xyz_path)
+        validate_geometry_order(template_mol, elements, coordinates)
         conf = template_mol.GetConformer()
-        for i, (x, y, z) in enumerate(read_xyz_geometry(xyz_path)):
+        for i, (x, y, z) in enumerate(coordinates):
             conf.SetAtomPosition(i, (x, y, z))
-        return template_mol
+        return refresh_atom_map_metadata(template_mol)
 
     def _write_xyz_from_mol(self, mol, xyz_path):
         conf = mol.GetConformer()
@@ -370,7 +393,7 @@ class PropertyCalculator:
         pmol.SetProp("Mult", str(mult))
         with open(sdf_path, "a", encoding="utf-8") as sdf_out:
             writer = Chem.SDWriter(sdf_out)
-            writer.write(pmol)
+            write_mapped_sdf(writer, pmol)
             writer.close()
 
     def _init_cmin_output_files(self, sdf_all_path, sdf_filtered_path):
@@ -1299,7 +1322,7 @@ class qdescp:
                 )
             elif mol.HasProp('AQME_ATOM_MAP'):
                 mol.ClearProp('AQME_ATOM_MAP')
-            writer.write(mol)
+            write_mapped_sdf(writer, mol)
         writer.close()
 
 
@@ -1907,7 +1930,26 @@ class qdescp:
         """
         xyz_files, xyz_charges, xyz_mults = [], [], []
         
-        if ext.lower() == "xyz":
+        if ext.lower() == "sdf":
+            if not hasattr(self, 'property_calc'):
+                self.property_calc = PropertyCalculator(self.args)
+            mols = load_sdf(file)
+            reference = mols[0]
+            for index, mol in enumerate(mols, start=1):
+                if mol is None:
+                    raise ValueError(f"Invalid conformer {index} in {file}")
+                mol = align_conformer_atoms(reference, mol)
+                conf_name = f"{name}_conf_{index}"
+                xyz = Path(file).resolve().parent / f"{conf_name}.xyz"
+                Chem.MolToXYZFile(mol, str(xyz))
+                self.property_calc._templates_by_name[(str(Path(file).resolve()), conf_name)] = mol
+                xyz_files.append(str(xyz))
+                xyz_charges.append(self.args.charge if self.args.charge is not None else
+                                   int(float(mol.GetProp("Real charge"))) if mol.HasProp("Real charge") else Chem.GetFormalCharge(mol))
+                xyz_mults.append(self.args.mult if self.args.mult is not None else
+                                int(float(mol.GetProp("Mult"))) if mol.HasProp("Mult") else
+                                1 + sum(a.GetNumRadicalElectrons() for a in mol.GetAtoms()))
+        elif ext.lower() == "xyz":
             xyzall_2_xyz(file, name)
             xyz_files, xyz_charges, xyz_mults = self._process_xyz_conformers(file, name)
         else:
@@ -2028,7 +2070,10 @@ class qdescp:
             descriptor_sdf = self._select_descriptor_sdf(
                 file, xtb_files_props
             )
-            self._descriptor_sdf_by_source[file] = descriptor_sdf
+            # Per-conformer matching uses the private structure below. The
+            # molecule-level Boltzmann stage runs after cleanup, so retain a
+            # persistent ensemble path for its RDKit molecular descriptors.
+            self._descriptor_sdf_by_source[file] = xtb_files_props.get('sdf_filtered') or file
             xtb_passing = self.morfeus_properties(
                 path_name, atom_props, smarts_targets,
                 xtb_files_props, charge, mult, file,
@@ -2051,6 +2096,9 @@ class qdescp:
         written by that step is used instead, because it contains the final
         atom order and coordinates used by the descriptor calculation.
         """
+        descriptor = xtb_files_props.get('sdf_descriptor')
+        if descriptor and os.path.exists(descriptor):
+            return descriptor
         cmin_sdf = xtb_files_props.get('sdf_filtered')
         if cmin_sdf and os.path.exists(cmin_sdf):
             return cmin_sdf

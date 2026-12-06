@@ -39,6 +39,7 @@ from morfeus import (
 )
 from morfeus.data import HARTREE_TO_KCAL
 from aqme.utils import load_sdf, periodic_table, get_smiles_columns, read_csv_header
+from aqme.atom_indices import atom_map_to_index, atomic_values
 
 # Suppress warnings
 warnings.filterwarnings('ignore')
@@ -793,7 +794,7 @@ def morfeus_local_descps(
     try:
         sasa = SASA(elements, coordinates)
         local_sasa_areas = [
-            round(area, 4) for area in sasa.atom_areas.values()
+            round(area, 4) for area in atomic_values(sasa.atom_areas, len(elements))
         ]
     except Exception as e:
         self.args.log.write(
@@ -804,7 +805,7 @@ def morfeus_local_descps(
     try:
         disp = Dispersion(elements, coordinates)
         local_disp = [
-            round(p_int, 4) for p_int in disp.atom_p_int.values()
+            round(p_int, 4) for p_int in atomic_values(disp.atom_p_int, len(elements))
         ]
     except Exception as e:
         self.args.log.write(
@@ -964,11 +965,11 @@ def morfeus_ptb_descps(
         atom_dipole_vect = xtb_ptb.get_atom_dipoles()
         atom_dipole_modules = [
             np.linalg.norm(atom_dipole_vect[i])
-            for i in atom_dipole_vect.keys()
+            for i in range(1, len(elements) + 1)
         ]
 
         # Calculate atomic and bonding properties
-        charges = list(xtb_ptb.get_charges(model="Mulliken").values())
+        charges = atomic_values(xtb_ptb.get_charges(model="Mulliken"), len(elements))
         bond_orders = list(xtb_ptb.get_bond_orders().values())
 
     except Exception as e:
@@ -1062,21 +1063,21 @@ def morfeus_gfn2_descps(
 
         # Calculate polarizability and FOD properties
         polarizability = xtb2.get_molecular_polarizability()
-        atom_polarizabilities = list(xtb2.get_atom_polarizabilities().values())
-        fod_pop = list(xtb2.get_fod_population().values())
+        atom_polarizabilities = atomic_values(xtb2.get_atom_polarizabilities(), len(elements))
+        fod_pop = atomic_values(xtb2.get_fod_population(), len(elements))
         fod = xtb2.get_nfod()
 
         # Calculate Fukui indices and coordination numbers
-        fukui_plus = list(xtb2.get_fukui("plus").values())
-        fukui_minus = list(xtb2.get_fukui("minus").values())
-        fukui_radical = list(xtb2.get_fukui("radical").values())
-        fukui_dual = list(xtb2.get_fukui("dual").values())
-        covCN = list(xtb2.get_covcn().values())
+        fukui_plus = atomic_values(xtb2.get_fukui("plus"), len(elements))
+        fukui_minus = atomic_values(xtb2.get_fukui("minus"), len(elements))
+        fukui_radical = atomic_values(xtb2.get_fukui("radical"), len(elements))
+        fukui_dual = atomic_values(xtb2.get_fukui("dual"), len(elements))
+        covCN = atomic_values(xtb2.get_covcn(), len(elements))
 
         # Calculate local reactivity descriptors
         normal_electrophil = list(electrophilicity * np.array(fukui_plus))
         normal_nucleophil = list(-ip * np.array(fukui_minus))
-        local_electrophil = list(xtb2.get_fukui("local_electrophilicity").values())
+        local_electrophil = atomic_values(xtb2.get_fukui("local_electrophilicity"), len(elements))
 
     except Exception as e:
         self.args.log.write(
@@ -2164,10 +2165,9 @@ def get_atom_matches(
 
         # Search the requested atom-map number in the SDF molecule.
         else:
-            for atom in mol.GetAtoms():
-                if atom.GetAtomMapNum() == int(pattern):
-                    pattern_idx = int(atom.GetIdx())
-                    matches = ((int(pattern_idx),),)
+            mapping = atom_map_to_index(mol)
+            if int(pattern) in mapping:
+                matches = ((mapping[int(pattern)],),)
 
         if not matches:
             self.args.log.write(
@@ -2227,17 +2227,18 @@ def sort_atom_types(
         atom_types.append(mol.GetAtoms()[atom_idx].GetSymbol())
 
     n_types = len(set(atom_types))
+    ranks = Chem.CanonicalRankAtoms(mol, breakTies=False, includeAtomMaps=False)
     if n_types == 1:
         # For single atom type, sort by connectivity
         sorted_indices = sorted(
             atom_indices, 
-            key=lambda idx: len(mol.GetAtoms()[idx].GetNeighbors())
+            key=lambda idx: (sum(a.GetAtomicNum() > 1 for a in mol.GetAtomWithIdx(idx).GetNeighbors()), ranks[idx])
         )
     else:
         # For multiple atom types, sort by atomic number
         sorted_indices = sorted(
             atom_indices, 
-            key=lambda idx: mol.GetAtoms()[idx].GetAtomicNum()
+            key=lambda idx: (mol.GetAtomWithIdx(idx).GetAtomicNum(), ranks[idx])
         )
 
     return n_types, sorted_indices
@@ -2459,50 +2460,47 @@ def _get_atom_mapping_from_sdf(file_path):
 
 
 def apply_atom_map_to_mol(mol, atom_map_text, original_smiles=None):
-    """Apply AQME atom maps while preserving the atom order from the SDF.
-
-    ``AQME_ATOM_MAP`` stores indices from the canonical generation molecule,
-    which are not always the indices in the final SDF.  When the original
-    mapped SMILES is available, use a substructure correspondence to transfer
-    its map labels onto the atoms actually read from the SDF.
-    """
-    if mol is None or not atom_map_text:
+    """Preserve authoritative SDF labels; restore missing maps only unambiguously."""
+    from aqme.atom_indices import atom_map_to_index, atomic_values, atom_order_signature, integer_index, refresh_atom_map_metadata
+    if mol is None:
         return mol
-
+    if atom_map_to_index(mol) or not atom_map_text:
+        return refresh_atom_map_metadata(mol)
     if original_smiles:
-        try:
-            params = Chem.SmilesParserParams()
-            params.removeHs = False
-            mapped = Chem.MolFromSmiles(str(original_smiles), params)
-            if mapped is not None:
-                query = Chem.Mol(mapped)
-                for atom in query.GetAtoms():
-                    atom.SetAtomMapNum(0)
-                target = Chem.Mol(mol)
-                for atom in target.GetAtoms():
-                    atom.SetAtomMapNum(0)
-                match = target.GetSubstructMatch(query)
-                if match and len(match) == mapped.GetNumAtoms():
-                    for source_atom, target_idx in zip(mapped.GetAtoms(), match):
-                        map_number = source_atom.GetAtomMapNum()
-                        if map_number > 0:
-                            mol.GetAtomWithIdx(target_idx).SetAtomMapNum(map_number)
-                    return mol
-        except Exception:
-            pass
-
+        params = Chem.SmilesParserParams()
+        params.removeHs = False
+        mapped = Chem.MolFromSmiles(str(original_smiles), params)
+        if mapped is None:
+            raise ValueError("Invalid original mapped SMILES")
+        labels = atom_map_to_index(mapped)
+        query = Chem.Mol(mapped)
+        for atom in query.GetAtoms():
+            atom.SetAtomMapNum(0)
+        matches = mol.GetSubstructMatches(query, useChirality=True, uniquify=False, maxMatches=10000)
+        if not matches:
+            raise ValueError("Original mapped SMILES does not match the SDF structure")
+        for label, source_idx in labels.items():
+            positions = {match[source_idx] for match in matches}
+            if len(positions) != 1:
+                raise ValueError(f"Ambiguous correspondence for atom-map label {label}; retain maps in the SDF")
+            mol.GetAtomWithIdx(positions.pop()).SetAtomMapNum(label)
+        return refresh_atom_map_metadata(mol)
+    if not mol.HasProp("AQME_ATOM_ORDER") or mol.GetProp("AQME_ATOM_ORDER") != atom_order_signature(mol):
+        raise ValueError("Cannot safely restore atom maps: ordered-graph metadata is missing or inconsistent")
+    entries = []
     for entry in str(atom_map_text).split(";"):
-        parts = entry.split(":", 2)
-        if len(parts) < 3:
-            continue
-        try:
-            map_number = int(parts[0])
-            atom_index = int(parts[1])
-            atom = mol.GetAtomWithIdx(atom_index)
-        except (TypeError, ValueError, IndexError):
-            continue
-        atom.SetAtomMapNum(map_number)
-    return mol
+        label, index, symbol = entry.split(":", 2)
+        label = integer_index(label, "atom-map label", minimum=1)
+        index = integer_index(index)
+        if index >= mol.GetNumAtoms() or mol.GetAtomWithIdx(index).GetSymbol() != symbol:
+            raise ValueError("Atom-map metadata does not match the SDF atom order/elements")
+        entries.append((label, index))
+    if len({l for l, i in entries}) != len(entries) or len({i for l, i in entries}) != len(entries):
+        raise ValueError("Repeated labels/positions in atom-map metadata")
+    for label, index in entries:
+        mol.GetAtomWithIdx(index).SetAtomMapNum(label)
+    return refresh_atom_map_metadata(mol)
+
 
 def extract_smiles_from_file(file_path):
     """
@@ -2539,127 +2537,46 @@ def extract_numeric_mapping(smarts_targets):
 
     return mapping_numbers
 
-def validate_atom_mapping_consistency(
-    files,
-    mapping_numbers,
-    extract_smiles_fn,
-    logger
-):
-    """
-    Validate that numeric atom mappings (1, 2, 3, ...) are consistent
-    across all input SMILES.
-
-    Returns True if validation passes, False otherwise.
-    """
-
-    # Fail fast: this function should only be called when mapping_numbers exist
+def validate_atom_mapping_consistency(files, mapping_numbers, extract_smiles_fn, logger):
+    """Validate requested maps on every actual SDF record, not auxiliary text."""
     if not mapping_numbers:
-        raise ValueError(
-            "validate_atom_mapping_consistency() was called with empty "
-            "mapping_numbers. This indicates a workflow logic error."
-        )
-
-    # Collect in set() observed symbols for each mapping number
-    # If inconsistencies arise later, the set will have more than one symbol for that mapping number
-    global_mapping = {num: set() for num in mapping_numbers}
-    canonical_positions = {num: {} for num in mapping_numbers}
-
+        raise ValueError("validate_atom_mapping_consistency() requires numeric mappings")
+    elements = {label: set() for label in mapping_numbers}
     for file in files:
-        atom_map_text = get_sdf_atom_map(file)
-        canonical_smiles = get_sdf_property(file, "SMILES")
-        smi = extract_smiles_fn(file)
-
-        local_map = {num: set() for num in mapping_numbers}
-        local_positions = {num: set() for num in mapping_numbers}
-
-        if atom_map_text:
-            for entry in str(atom_map_text).split(";"):
-                parts = entry.split(":", 2)
-                if len(parts) < 3:
-                    continue
-                try:
-                    map_num = int(parts[0])
-                    atom_idx = int(parts[1])
-                except ValueError:
-                    continue
-                if map_num in mapping_numbers:
-                    local_map[map_num].add(parts[2])
-                    local_positions[map_num].add(atom_idx)
-        else:
-            # CSEARCH stores the mapping on the SDF atoms.  Some output
-            # paths do not carry the auxiliary AQME_ATOM_MAP property, and
-            # their canonical SMILES intentionally has no map labels.  In
-            # that case the SDF atom mapping is the authoritative source.
-            sdf_mapping = _get_atom_mapping_from_sdf(file)
-            if sdf_mapping:
-                for map_num in mapping_numbers:
-                    for atom_idx, symbol in sdf_mapping.get(map_num, []):
-                        local_map[map_num].add(symbol)
-                        local_positions[map_num].add(atom_idx)
-
-            # A malformed/metadata-only SDF can still contain a mapped SMILES.
-            # Use it only to detect repeated map numbers; it must not make an
-            # otherwise unmapped SDF valid input.
-            if not sdf_mapping and smi is not None:
-                params = Chem.SmilesParserParams()
-                params.removeHs = False
-                mapped_smiles = Chem.MolFromSmiles(smi, params)
-                if mapped_smiles is not None:
-                    for atom in mapped_smiles.GetAtoms():
-                        map_num = atom.GetAtomMapNum()
-                        if map_num in mapping_numbers:
-                            local_positions[map_num].add(atom.GetIdx())
-                            if len(local_positions[map_num]) > 1:
-                                local_map[map_num].add(atom.GetSymbol())
-
-        # Ensure requested mappings exist in this molecule
-        for num in mapping_numbers:
-
-            # Mapping requested but not present
-            if len(local_map[num]) == 0:
-                logger.write(
-                    f'\nx  Atom number {num} is not found in the mapped atoms, '
-                    f'please check it in "{file}".'
-                )
-                return False
-
-            # Mapping appears more than once in the same molecule
-            # (e.g. [C:2](=[O:2])) which is chemically inconsistent
-            if len(local_positions[num]) > 1:
-                logger.write(
-                    f'\nx  WARNING! Atom mapping {num} appears multiple times '
-                    f'in "{file}". Each mapping number must correspond to a '
-                    "single atom."
-                )
-                return False
-
-            if len(local_map[num]) > 1:
-                logger.write(
-                    f'\nx  WARNING! Atom mapping {num} appears multiple times '
-                    f'in "{file}" with different elements {local_map[num]}. '
-                    "Each mapping number must correspond to a single atom."
-                )
-                return False
-
-            # Add the atomic symbol for this mapping number.
-            # A set is used so identical symbols across molecules do not duplicate.
-            # If more than one symbol appears later, inconsistency is detected.
-            symbol = next(iter(local_map[num]))
-            global_mapping[num].add(symbol)
-            if canonical_smiles is not None:
-                canonical_positions[num].setdefault(canonical_smiles, set()).update(
-                    local_positions[num]
-                )
-
-    # Ensure consistency across all molecules
-    for num, symbols in global_mapping.items():
-        if len(symbols) > 1:
-            logger.write(
-                f"\nx  WARNING! Inconsistent atomic symbols detected for "
-                f"mapping {num} across input files {symbols}. "
-                "Mapped atoms must correspond to the same element "
-                "in all molecules."
-            )
+        try:
+            try:
+                mols = load_sdf(file)
+            except (OSError, ValueError):
+                mols = []
+            if not mols or not any(mol is not None for mol in mols):
+                smiles = extract_smiles_fn(file)
+                if smiles:
+                    params = Chem.SmilesParserParams()
+                    params.removeHs = False
+                    parsed = Chem.MolFromSmiles(smiles, params)
+                    if parsed is not None:
+                        atom_map_to_index(parsed)
+                raise ValueError("No valid SDF records")
+            for record, mol in enumerate(mols, start=1):
+                if mol is None:
+                    raise ValueError(f"Invalid SDF record {record}")
+                # Preserve actual atom maps even when stale auxiliary metadata
+                # describes a different atom or conceals duplicated labels.
+                mapping = atom_map_to_index(mol)
+                if not mapping:
+                    apply_atom_map_to_mol(mol,
+                        mol.GetProp("AQME_ATOM_MAP") if mol.HasProp("AQME_ATOM_MAP") else None,
+                        mol.GetProp("SMILES_INPUT") if mol.HasProp("SMILES_INPUT") else None)
+                    mapping = atom_map_to_index(mol)
+                for label in mapping_numbers:
+                    if label not in mapping:
+                        raise ValueError(f"Atom number {label} is not found in the mapped atoms")
+                    elements[label].add(mol.GetAtomWithIdx(mapping[label]).GetSymbol())
+        except (ValueError, RuntimeError, OSError) as exc:
+            logger.write(f'\nx  Invalid atom mapping in "{file}": {exc}.')
             return False
-
+    for label, symbols in elements.items():
+        if len(symbols) != 1:
+            logger.write(f"\nx  Inconsistent atomic symbols for mapping {label}: {symbols}.")
+            return False
     return True

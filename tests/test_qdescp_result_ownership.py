@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 from rdkit import Chem
+from rdkit.Chem import AllChem
 
 from aqme.argument_parser import set_options
 from aqme.qdescp import PropertyCalculator, qdescp
@@ -27,7 +28,10 @@ def test_averaging_excludes_other_molecules_and_previous_runs(tmp_path, monkeypa
     for name, smiles in [("mol", "C"), ("mol_extra", "CC")]:
         source = tmp_path / f"{name}_rdkit.sdf"
         with Chem.SDWriter(str(source)) as writer:
-            writer.write(Chem.MolFromSmiles(smiles))
+            mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
+            assert AllChem.EmbedMolecule(mol, randomSeed=7) == 0
+            for _ in range(2):
+                writer.write(mol)
         sources.append(str(source))
 
     destination = tmp_path / "results"
@@ -40,9 +44,10 @@ def test_averaging_excludes_other_molecules_and_previous_runs(tmp_path, monkeypa
 
     def conformer_data(file, name, ext):
         paths = []
+        mols = list(Chem.SDMolSupplier(str(file), removeHs=False))
         for i in range(count[0]):
-            path = tmp_path / f"{name}_conf_{i}.xyz"
-            path.write_text("1\n\nH 0 0 0\n")
+            path = tmp_path / f"{name}_conf_{i + 1}.xyz"
+            Chem.MolToXYZFile(mols[i], str(path))
             paths.append(str(path))
         return paths, [0] * len(paths), [1] * len(paths)
 
