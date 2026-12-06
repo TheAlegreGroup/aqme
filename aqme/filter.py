@@ -530,6 +530,9 @@ def compute_pairwise_rms_distances(self, mols):
     """
     pairs = [(i, j) for i in range(len(mols)) for j in range(i)]
     in_worker_thread = threading.current_thread() is not threading.main_thread()
+    # Hydrogen removal is independent of the pair. Do it N times instead of
+    # twice for every one of the N*(N-1)/2 comparisons.
+    rms_mols = [Chem.RemoveHs(mol) for mol in mols] if self.args.heavyonly else mols
 
     if in_worker_thread or len(pairs) < MIN_PAIRS_FOR_POOL:
         # get_conf_RMS leaves its first argument aligned to the second one. In a
@@ -537,13 +540,13 @@ def compute_pairwise_rms_distances(self, mols):
         # keep the caller's conformers untouched (heavyonly already copies them)
         return [
             get_conf_RMS(
-                mols[i] if self.args.heavyonly else Chem.Mol(mols[i]),
-                mols[j], -1, -1, self.args.heavyonly, 100
+                Chem.Mol(rms_mols[i]),
+                rms_mols[j], -1, -1, False, 100
             )
             for i, j in pairs
         ]
 
-    args = [(mols[i], mols[j], -1, -1, self.args.heavyonly, 100) for i, j in pairs]
+    args = [(rms_mols[i], rms_mols[j], -1, -1, False, 100) for i, j in pairs]
     with multiprocessing.Pool(processes=self.args.nprocs) as pool:
         return pool.starmap(get_conf_RMS, args)
 

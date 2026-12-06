@@ -1883,11 +1883,14 @@ class qdescp:
         xyz_files_list = self._list_conformer_xyz_files(file, name)
         
         # Get charges and multiplicities
+        metadata = None
+        if self.args.charge is None or self.args.mult is None:
+            metadata = mol_from_sdf_or_mol_or_mol2(file, "csearch", self.args)
         charges = ([self.args.charge] * len(xyz_files_list) if self.args.charge is not None
-                  else mol_from_sdf_or_mol_or_mol2(file, "csearch", self.args)[1])
+                  else metadata[1])
                   
         mults = ([self.args.mult] * len(xyz_files_list) if self.args.mult is not None
-                 else mol_from_sdf_or_mol_or_mol2(file, "csearch", self.args)[2])
+                 else metadata[2])
         
         # Collect conformer data
         for i, conf_file in enumerate(xyz_files_list):
