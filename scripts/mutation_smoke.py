@@ -42,6 +42,20 @@ MUTATIONS = (
      "tests/test_atom_identity_boundaries.py::test_crest_aggregate_keeps_h_labels_and_all_constraints"),
     ("renumber_loses_metadata", "aqme/atom_indices.py", "aligned.SetProp(name, mol.GetProp(name))", "pass",
      "tests/test_atom_identity_boundaries.py::test_conformer_alignment_preserves_charge_multiplicity_energy_and_name"),
+    ("csv_ignores_charge_override", "aqme/csearch/utils.py",
+     'charge = args.charge if args.charge is not None else get_csv_value("charge", None)',
+     'charge = get_csv_value("charge", args.charge)',
+     "tests/test_charge_mult_handoffs.py::test_real_csearch_keeps_record_state_and_honors_each_override"),
+    ("sdf_ignores_state_override", "aqme/utils.py",
+     'states = [resolve_charge_mult(args.charge, args.mult, mol) for mol in mols]',
+     'states = [resolve_charge_mult(mol=mol) for mol in mols]',
+     "tests/test_charge_mult_handoffs.py::test_real_csearch_keeps_record_state_and_honors_each_override"),
+    ("famex_uses_unpaired_instead_of_multiplicity", "aqme/cmin.py",
+     '            default_charge=charge,\n            default_spin=mult,',
+     '            default_charge=charge,\n            default_spin=mult - 1,',
+     "tests/test_charge_mult_handoffs.py::test_cmin_keeps_each_records_state_through_backend_filters_and_frequency"),
+    ("xyz_loses_multiplicity", "aqme/charge.py", "file_mult=values.get('mult')", "file_mult=None",
+     "tests/test_charge_mult_handoffs.py::test_xyz_state_is_read_from_its_own_frame"),
 )
 
 

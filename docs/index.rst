@@ -75,6 +75,7 @@ Please report any bugs or missing details at the mailing list or open an issue a
    Quickstart/basic
    Quickstart/defaults
    Quickstart/atom_numbering
+   Quickstart/charge_mult
    Misc/tests
    Misc/features
 

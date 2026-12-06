@@ -61,6 +61,18 @@ fault must produce assertion failures, rather than a collection/setup error.
 It also verifies that atom renumbering cannot silently drop a conformer's
 charge, multiplicity, energy or name.
 
+Electronic-state tests also cover mapped/unmapped CSV, SDF and XYZ inputs,
+independent API/CLI overrides, zero charge, singlet multiplicity, backend spin
+conventions and QPREP/QCORR restarts. Native xTB tests verify that atomic
+charges sum to the requested molecular charge. Failed-molecule tests check
+continuation after missing conformers, missing descriptors, invalid energies
+and backend exceptions, in sequential and parallel runs.
+
+The final coverage job combines branch measurements from all three bins.
+Its ``coverage.xml`` artifact reports statement and branch coverage for the
+entire suite, rather than a single bin. The Coverage.py combined percentage is
+``(lines-covered + branches-covered) / (lines-valid + branches-valid) * 100``.
+
 The assignment is calculated from pytest's collected test IDs, so new tests are
 included automatically. New CSEARCH cases use a small default timing estimate;
 update ``CSEARCH_TIMINGS`` in ``scripts/ci_bins.py`` when new slow cases or

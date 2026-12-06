@@ -15,6 +15,8 @@ Full documentation with installation instructions, technical details and example
 
 For constraints and atomic descriptors, see [atom numbering and mapped hydrogens](docs/Quickstart/atom_numbering.rst). Numeric QDESCP selections identify atom-map labels, including explicit H atoms such as `C(O[H:1])(C)`.
 
+See [charge and multiplicity](docs/Quickstart/charge_mult.rst) for state inheritance and CLI overrides across modules. Explicit `--charge` and `--mult` take priority over CSV/SDF values.
+
 Don't miss out the latest hands-on tutorials from our [YouTube channel](https://www.youtube.com/channel/UCHRqI8N61bYxWV9BjbUI4Xw)!  
 
 ## Recommended installation
