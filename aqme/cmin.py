@@ -1012,8 +1012,8 @@ class cmin:
         with executor:
             futures_list = [submit(task) for task in tasks]
 
-            # Gather results as they complete
-            for future in concurrent.futures.as_completed(futures_list):
+            # Preserve input order for equal energies, regardless of completion order.
+            for future in futures_list:
                 try:
                     result = future.result()
                     if result is not None:

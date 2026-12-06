@@ -2018,7 +2018,7 @@ def auto_pattern(
     else:
         common_unique_atoms = set()
 
-    for atom_symbol in common_unique_atoms:
+    for atom_symbol in sorted(common_unique_atoms):
         if atom_symbol in smarts_targets:
             continue
 

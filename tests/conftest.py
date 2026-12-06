@@ -13,6 +13,7 @@ FAST_FILES = {
     "test_qdescp_identifiers.py", "test_qdescp_pdb.py", "test_qdescp_result_ownership.py",
     "test_qprep_energy_selection.py", "test_qprep_orca_output.py", "test_rms_preparation.py",
     "test_truncated_qm_outputs.py",
+    "test_reproducibility.py",
 }
 
 

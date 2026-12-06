@@ -16,6 +16,9 @@ import ast
 import contextlib
 import tempfile
 import math
+import json
+import platform
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from rdkit.Chem.rdMolAlign import GetBestRMS, AlignMol
 from rdkit.Chem.rdmolops import RemoveHs
@@ -655,6 +658,27 @@ def _format_command_line_for_log(cmd_args):
     return cmd_print
 
 
+def runtime_metadata(args, module):
+    """Record versions and requested settings without importing ML backends."""
+    packages = {}
+    for package in ("rdkit", "numpy", "morfeus-ml", "tblite", "famex", "torch", "mace-torch"):
+        try:
+            packages[package] = version(package)
+        except PackageNotFoundError:
+            pass
+    keys = ("program", "nprocs", "seed", "sample", "auto_sample", "auto_cluster",
+            "ff", "ewin_csearch", "ewin_cmin", "energy_threshold", "rms_threshold",
+            "heavyonly", "opt_fmax", "opt_steps", "target")
+    return {
+        "aqme": aqme_version, "python": platform.python_version(), "platform": platform.platform(),
+        "module": module, "packages": packages,
+        "requested_options": {key: getattr(args, key, None) for key in keys},
+        "thread_environment": {key: os.environ.get(key) for key in
+                               ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")},
+        "descriptor_threads": 1 if module == "qdescp" else None,
+    }
+
+
 def _create_logger(self, aqme_module, logger_1, logger_2, txt_yaml, error_setup):
     """Create and initialize logger for the module.
     
@@ -694,6 +718,7 @@ def _create_logger(self, aqme_module, logger_1, logger_2, txt_yaml, error_setup)
     # Write header
     if not is_nested_call():
         self.log.write(f"AQME v {aqme_version} {time_run} \nCitation: {aqme_ref}\n")
+        self.log.write("Reproducibility settings: " + json.dumps(runtime_metadata(self, aqme_module), sort_keys=True, default=str))
         if aqme_module == "qdescp":
             self.log.write(f"QDESCP is used for descriptor generation, please cite:\n{qdescp_ref}\n")
             if getattr(self, "geom_opt", True):

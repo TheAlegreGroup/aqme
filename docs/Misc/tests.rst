@@ -50,3 +50,17 @@ contains total elapsed time and per-function cumulative and exclusive times.
 Profile representative inputs before choosing worker counts or changing
 filtering thresholds; faster filtering can have little effect when quantum
 chemical calculations dominate the total time.
+
+Reproducibility
+---------------
+
+AQME logs the Python and installed chemistry package versions, requested seed
+and filtering settings, and relevant thread environment variables. Keep these
+with the input structures and environment specification when comparing runs.
+QDESCP descriptor workers each use one native calculation thread. CMIN retains
+input order for equal-energy results even when workers finish out of order,
+and automatic atomic target columns have a deterministic order.
+
+Reproducible ordering does not guarantee bitwise agreement across different
+RDKit, optimizer, model, compiler, hardware, or BLAS versions. Validate chemistry
+and energy tolerances as well as conformer counts when changing methodology.

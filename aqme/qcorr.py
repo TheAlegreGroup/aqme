@@ -492,7 +492,7 @@ class qcorr:
             destination_json = self.args.w_dir_main.joinpath("success/json_files/")
 
         if os.path.exists(destination_json):
-            previous_success = glob.glob(f"{destination_json}/*.json")
+            previous_success = sorted(glob.glob(f"{destination_json}/*.json"))
             known_files = {Path(file).stem for file in duplicate_data["File"]}
             for previous_json in previous_success:
                 if Path(previous_json).stem in known_files:
