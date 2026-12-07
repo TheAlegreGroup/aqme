@@ -1,8 +1,9 @@
 """Direct GFN2-xTB refinement with TBLITE and ASE, without ML dependencies.
 
-Keep the calculator parameters, L-BFGS minima optimizer, finite-difference
-Hessian and restricted-step P-RFO TS algorithm used by the former FAMEX 0.5.0
-path. Import this module lazily, after CMIN has checked backend dependencies.
+Use explicit charge and multiplicity, ASE L-BFGS minima optimization, a
+finite-difference Hessian and restricted-step P-RFO transition-state steps.
+The protocol is checked against FAMEX 0.6.0 and independent ASE/TBLITE calls.
+Import this module lazily, after CMIN has checked backend dependencies.
 """
 
 import numpy as np
@@ -29,7 +30,7 @@ def optimize(atoms, charge, mult, constraints, target, fmax, steps):
     if target == "ts":
         converged = optimize_ts(atoms, fmax, steps)
     elif target in ("minima", "min"):
-        # FAMEX 0.5.0 defaults to ASE LBFGS, with ASE's default step size.
+        # Use ASE's default L-BFGS step size, as in the FAMEX reference.
         with LBFGS(atoms, logfile=None) as optimizer:
             converged = optimizer.run(fmax=fmax, steps=steps)
     else:
@@ -72,7 +73,7 @@ def numerical_hessian(atoms, delta=0.01):
 
 
 def translation_rotation_basis(atoms):
-    """Cartesian rigid-body basis, matching the previous Hessian projection."""
+    """Remove only independent rigid-body motions, including linear cases."""
     positions = atoms.get_positions() - atoms.get_center_of_mass()
     modes = []
     for axis in np.eye(3):
@@ -83,7 +84,17 @@ def translation_rotation_basis(atoms):
             rotation = np.cross(axis, positions).ravel()
             if np.linalg.norm(rotation) > 1e-12:
                 modes.append(rotation / np.linalg.norm(rotation))
-    return np.linalg.qr(np.column_stack(modes))[0]
+    basis = np.column_stack(modes)
+    left, singular_values, _ = np.linalg.svd(basis, full_matrices=False)
+    tolerance = max(basis.shape) * np.finfo(float).eps * singular_values[0]
+    rank = np.count_nonzero(singular_values > tolerance)
+    if rank == basis.shape[1]:
+        # Retain the established numerical path for full-rank geometries.
+        return np.linalg.qr(basis)[0]
+    # Rotations about three axes are dependent for a linear molecule.
+    # Unpivoted QR otherwise invents an extra direction, projecting out a
+    # physical stretch from the Hessian and the transition-state gradient.
+    return left[:, :rank]
 
 
 def project_hessian(hessian, basis):
@@ -119,7 +130,7 @@ def calculate_frequencies(atoms, charge, mult):
 
 
 def optimize_ts(atoms, fmax, steps):
-    """Restricted-step P-RFO with the former backend's trust-radius policy."""
+    """Restricted-step P-RFO checked against the FAMEX 0.6.0 protocol."""
     from aqme._prfo import compute_restricted_prfo_step, compute_step_quality, adjust_trust_radius
 
     position = atoms.get_positions().ravel()

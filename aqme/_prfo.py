@@ -2,6 +2,7 @@
 
 Adapted from FAMEX 0.5.0 famex/optimizers/ts_step.py to retain the
 CMIN TBLITE transition-state algorithm without importing FAMEX.
+The restricted-step P-RFO mathematics is also checked against FAMEX 0.6.0.
 https://github.com/rlaplaza-lab/famex
 
 MIT License

@@ -145,17 +145,32 @@ singlet, dication singlet and neutral triplet. Both CMIN and QDESCP are checked
 against independent ASE/TBLITE optimizations, using SDF states, user overrides,
 and separate charge-only and multiplicity-only overrides, with mapped and
 unmapped atoms. ``tests/test_tblite_parity.py`` compares the direct backend with
-FAMEX 0.5.0 using the same inputs and options: neutral, cationic, anionic and
+FAMEX 0.6.0 using the same inputs and options: neutral, cationic, anionic and
 radical molecules, stored states and explicit charge/multiplicity overrides,
 mapped and reordered atoms, frozen atoms and internal constraints. Coordinates
 are compared atom by atom without alignment (absolute tolerance 0.0005 Angstrom),
 energies within 0.00002 eV, and TS frequencies within 0.5 cm\ :sup:`-1` plus
 0.05% relative tolerance for the reference's numerical Hessian noise. The TS
 coordinate comparison uses ``opt_fmax=0.005`` to resolve shallow modes.
-Nonstandard spin states are checked against ASE/TBLITE with the requested
-multiplicity: FAMEX 0.5.0 silently omitted that calculator parameter, so those
-geometries and energies intentionally change to use the correct spin state.
+Nonstandard spin states are checked against both direct ASE/TBLITE and FAMEX
+0.6.0 with the requested multiplicity, including optimized geometries and
+fixed-geometry energies. FAMEX 0.5.0 silently omitted that calculator parameter;
+the current reference must agree with the spin-aware results rather than
+reproduce the old omission.
 ``AQME_REQUIRE_TBLITE_PARITY=1`` makes a missing parity reference fail CI.
+
+The native calculator sets charge and multiplicity explicitly; it does not
+use FAMEX 0.5.0's TBLITE parameter wrapper. Its L-BFGS minima protocol and
+restricted-step P-RFO transition-state steps are checked against FAMEX 0.6.0.
+The historical attribution in ``aqme/_prfo.py`` records the source of the
+algorithm, not a dependency on the old wrapper.
+
+Rigid-body projection has an additional independent regression. Linear
+molecules must have five rigid-body modes regardless of their orientation.
+``tests/test_tblite_backend.py`` verifies that projection retains the bond
+stretch; ``tests/test_tblite_independent.py`` checks rotated H2 frequencies
+against ASE's separate finite-difference vibration calculation. This avoids
+relying on the same rank-deficient QR projection present in FAMEX 0.6.0.
 
 ``tests/test_cmin_mace_states.py`` checks CMIN with the real MACE-OMOL-0 model
 through FAMEX 0.6.0. Neutral singlet, dication singlet and neutral triplet

@@ -77,9 +77,10 @@ jobs:
             python scripts/run_tests.py --artifacts /tmp/aqme-independent-artifacts tests/test_tblite_independent.py tests/test_qdescp_geometry_handoff.py -v
           fi
 
-          # Optional ML backends and the pinned pre-migration parity reference.
-          pip install famex==0.6.0
-          pip install mace-torch==0.3.17
+          # Install the parity reference and the MACE-compatible dependency set
+          # together. UMA/fairchem-core requires a separate environment.
+          pip install famex==0.6.0 mace-torch==0.3.17 e3nn==0.4.4 lmdb==3.0.0
+          python -m pip check
       - save_cache:
           key: aqme-pip-v1-{{ arch }}-{{ checksum "environment/env_aqme.yaml" }}-{{ checksum "setup.py" }}
           paths:

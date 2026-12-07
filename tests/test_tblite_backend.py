@@ -64,3 +64,19 @@ def test_famex_citation_remains_for_ml_backends():
     obj._log_famex_citation()
     obj._log_famex_citation()
     assert len(messages) == 1 and "Please cite FAMEX" in messages[0]
+
+
+@pytest.mark.parametrize("direction", [[0, 0, 1], [1, 2, 3], [1, 1, 0]])
+def test_linear_rigid_body_projection_preserves_bond_stretch(direction):
+    direction = np.asarray(direction, dtype=float)
+    direction /= np.linalg.norm(direction)
+    atoms = Atoms("H2", positions=[-0.4 * direction, 0.4 * direction])
+    basis = tblite_backend.translation_rotation_basis(atoms)
+    # A linear molecule has three translations and only two rotations.
+    assert basis.shape == (6, 5)
+    np.testing.assert_allclose(basis.T @ basis, np.eye(5), atol=1e-14)
+    stretch = np.concatenate([-direction, direction])
+    np.testing.assert_allclose(basis.T @ stretch, 0, atol=1e-14)
+    # The Hessian of a harmonic bond must retain its restoring curvature.
+    hessian = np.outer(stretch, stretch)
+    np.testing.assert_allclose(tblite_backend.project_hessian(hessian, basis), hessian, atol=1e-14)

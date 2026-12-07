@@ -1,4 +1,4 @@
-"""Compare native geometries against the pinned, pre-migration FAMEX path.
+"""Compare native geometries against the pinned FAMEX 0.6.0 reference.
 
 CI requires the real reference backend: AQME_REQUIRE_TBLITE_PARITY=1 turns a
 missing dependency into a failure rather than a silently skipped comparison.
@@ -32,7 +32,7 @@ def reference():
         if os.environ.get("AQME_REQUIRE_TBLITE_PARITY") == "1":
             pytest.fail(f"The mandatory FAMEX parity reference could not load: {exc}")
         pytest.skip(f"FAMEX parity reference unavailable: {exc}")
-    assert version("famex") == "0.5.0", "Update parity baselines deliberately when changing the reference"
+    assert version("famex") == "0.6.0", "Update parity baselines deliberately when changing the reference"
     return SimpleNamespace(Explorer=Explorer, FrequencyAnalysis=FrequencyAnalysis,
                            create_calculator=create_calculator)
 
@@ -57,14 +57,14 @@ def runner(options):
 
 
 def compare(reference, mol, charge, mult, specs, target="minima", fmax=0.05, steps=1000):
-    # This is the exact Explorer invocation used by CMIN before the migration.
+    # Exercise FAMEX's public Explorer with the same electronic state as AQME.
     constraints = coupled_famex_constraints(specs) if specs and 'fixinternals_' in specs else specs
     original = _build_ase_atoms(mol, charge, mult)
     result = reference.Explorer(
         atoms=original, backend="tblite", target=target, strategy="local",
         default_charge=charge, default_spin=mult, constraints=constraints, verbose=0,
     ).run(fmax=fmax, steps=steps)
-    assert result["converged"], "The pre-migration reference must itself converge"
+    assert result["converged"], "The FAMEX reference must itself converge"
     expected = result["optimized_atoms"]
     actual, energy, success, message = _run_famex_worker(
         Chem.Mol(mol), "parity", charge, mult, specs, "tblite", target, fmax, steps,
@@ -153,7 +153,7 @@ def test_native_symmetric_and_linear_geometry_parity(reference, smiles):
 @pytest.mark.parametrize("mapping", ["none", "mapped", "reordered"])
 @pytest.mark.parametrize("frozen", [False, True])
 @pytest.mark.parametrize("smiles, charge, mult", [("CO", 0, 3), ("CCO", 2, 3), ("O=O", 0, 3)])
-def test_requested_high_spin_matches_explicit_tblite_not_legacy_spin_bug(
+def test_requested_high_spin_matches_explicit_tblite_and_famex(
     reference, mapping, frozen, smiles, charge, mult,
 ):
     from ase.optimize import LBFGS
@@ -165,8 +165,7 @@ def test_requested_high_spin_matches_explicit_tblite_not_legacy_spin_bug(
     if frozen:
         obj.args.constraints_atoms = [mol.GetAtomWithIdx(0).GetAtomMapNum() if mapping != "none" else 0]
     specs = obj._build_famex_constraints(mol)
-    # FAMEX 0.5.0 drops `mult` instead of translating it to `multiplicity`.
-    # Use the independent, public ASE/TBLITE interfaces as the spin-aware oracle.
+    # Check both AQME and FAMEX against the public ASE/TBLITE interfaces.
     expected = _build_ase_atoms(mol, charge, mult)
     expected.calc = TBLite(method="GFN2-xTB", charge=charge, multiplicity=mult, verbosity=0)
     expected.set_constraint(constraints_from_specs(specs))
@@ -181,15 +180,16 @@ def test_requested_high_spin_matches_explicit_tblite_not_legacy_spin_bug(
     assert atom_map_to_index(actual) == atom_map_to_index(mol)
     if frozen:
         np.testing.assert_array_equal(actual.GetConformer().GetPositions()[0], mol.GetConformer().GetPositions()[0])
-    # At the same geometry the old wrapper uses a different electronic state.
-    # This proves the correction affects the native energy, not just metadata.
-    legacy = reference.create_calculator(
+    # FAMEX 0.6.0 forwards multiplicity correctly, unlike the 0.5.0 wrapper.
+    # Compare its optimized coordinates as well as a fixed-geometry energy.
+    compare(reference, mol, charge, mult, specs)
+    calculator = reference.create_calculator(
         backend="tblite", model_name=None, model_path=None, device=None,
         default_charge=charge, default_spin=mult, charge=charge, mult=mult,
         needs_hessian=False, verbose=0,
     )
-    expected.calc = legacy
-    assert abs(expected.get_potential_energy() - energy / EV_TO_KCAL) > 1e-4
+    expected.calc = calculator
+    assert expected.get_potential_energy() == pytest.approx(energy / EV_TO_KCAL, abs=1e-7)
 
 
 def test_native_transition_state_and_frequency_parity(reference):

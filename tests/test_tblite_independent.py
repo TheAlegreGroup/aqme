@@ -372,3 +372,28 @@ def test_native_methane_bond_lengths_follow_charge_and_spin(
             difference = np.max(np.abs(bond_lengths[first] - bond_lengths[second]))
             assert difference > 0.01, f"CH4 states {first} and {second} have indistinguishable C-H lengths: {bond_lengths}"
     assert "FAMEX" not in capsys.readouterr().out
+
+
+def test_native_linear_frequencies_are_rotation_invariant(tmp_path):
+    """Use ASE's independent finite differences, not FAMEX's projector."""
+    from ase import Atoms
+    from ase.vibrations import Vibrations
+    from tblite.ase import TBLite
+    from aqme.tblite_backend import calculate_frequencies
+
+    atoms = Atoms("H2", positions=[[0, 0, -0.375], [0, 0, 0.375]])
+    atoms.calc = TBLite(method="GFN2-xTB", charge=0, multiplicity=1, verbosity=0)
+    vibrations = Vibrations(atoms, name=str(tmp_path / "h2-vibrations"), delta=0.005)
+    vibrations.run()
+    # H2 has one stretching mode. ASE does not use AQME's projection.
+    expected = vibrations.get_frequencies().real.max()
+    assert expected > 1000
+
+    for direction in (np.array([0., 0., 1.]), np.array([1., 2., 3.]) / np.sqrt(14)):
+        rotated = Atoms("H2", positions=[-0.375 * direction, 0.375 * direction])
+        before = rotated.positions.copy()
+        frequencies, modes = calculate_frequencies(rotated, 0, 1)
+        assert frequencies.shape == (1,)
+        assert modes.shape == (6, 1)
+        assert frequencies[0] == pytest.approx(expected, rel=0.001, abs=1.0)
+        np.testing.assert_array_equal(rotated.positions, before)

@@ -14,6 +14,9 @@ dependencies:
   # Install the Python bindings and native TBLITE libraries together,
   # including prebuilt Windows packages for the default CMIN backend.
   - tblite-python=0.8.0
+  # Avoid loading MKL's OpenMP runtime alongside PyTorch's on Windows.
+  - libblas=*=*openblas
+  - libcblas=*=*openblas
   - pip
   - pip:
       # Install the latest published AQME release.

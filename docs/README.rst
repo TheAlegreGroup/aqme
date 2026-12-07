@@ -205,11 +205,25 @@ For example, install MACE with:
 .. code-block:: shell
 
    python -m pip install torch==2.15.0
-   python -m pip install mace-torch==0.3.17
+   python -m pip install mace-torch==0.3.17 e3nn==0.4.4 lmdb==3.0.0
 
 For AIMNet2, install ``torch``. Other supported backends (ORB, SO3LR, and UMA)
 report their installation requirements when selected. Use separate environments
-for MACE and UMA because their dependencies conflict.
+for MACE and UMA because their e3nn, NumPy, PyTorch and LMDB requirements
+conflict. Installing UMA's ``fairchem-core`` in a MACE environment can replace
+MACE's required ``e3nn==0.4.4`` and prevent its model from loading. Use the
+MACE command above in an environment without ``fairchem-core``; the LMDB pin
+provides a native Python 3.14 Windows wheel. After installing optional
+dependencies, check the environment with ``python -m pip check``.
+
+The YAML environment selects OpenBLAS for the native numerical libraries. On
+Windows, this avoids loading MKL's OpenMP runtime alongside PyTorch's when
+using TBLITE and ML backends in one Python process. To update an existing
+environment that uses MKL, activate it and run:
+
+.. code-block:: shell
+
+   conda install --override-channels -c conda-forge "libblas=*=*openblas" "libcblas=*=*openblas"
 
 .. installation-end 
 
