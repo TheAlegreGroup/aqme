@@ -56,10 +56,6 @@ jobs:
           conda install -y --override-channels -c conda-forge crest=2.12
           pip install ase==3.28.0
 
-          # install dependencies of FAMEX for CMIN
-          pip install famex==0.5.0
-          pip install mace-torch==0.3.17
-
           # install additional test/domain dependencies
           pip install racerts
 
@@ -71,6 +67,19 @@ jobs:
           pip install pytest-cov
           pip install coverage==7.18.0
           pip install pytest-mock
+
+          # Prove that default refinement, frequencies, TS and QDESCP work in
+          # the base environment before installing any FAMEX/ML dependencies.
+          if [ "$CIRCLE_NODE_INDEX" -eq 2 ]; then
+            export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+            export AQME_REQUIRE_TBLITE_PARITY=1
+            python -c "import importlib.util; assert importlib.util.find_spec('famex') is None"
+            python scripts/run_tests.py --artifacts /tmp/aqme-independent-artifacts tests/test_tblite_independent.py -v
+          fi
+
+          # Optional ML backends and the pinned pre-migration parity reference.
+          pip install famex==0.5.0 libmolsymm==2.0.0
+          pip install mace-torch==0.3.17
       - save_cache:
           key: aqme-pip-v1-{{ arch }}-{{ checksum "environment/env_aqme.yaml" }}-{{ checksum "setup.py" }}
           paths:
@@ -81,6 +90,8 @@ jobs:
           export OMP_NUM_THREADS=1
           export OPENBLAS_NUM_THREADS=1
           export MKL_NUM_THREADS=1
+          # A missing reference must fail CI instead of skipping geometry parity.
+          export AQME_REQUIRE_TBLITE_PARITY=1
           test "$CIRCLE_NODE_TOTAL" = 3
           mkdir -p /tmp/aqme-mutation-artifacts
           if [ "$CIRCLE_NODE_INDEX" -eq 2 ]; then
@@ -94,6 +105,8 @@ jobs:
           cp /tmp/aqme-test-artifacts/ci-plan.json "/tmp/aqme-ci-workspace/coverage-data/plan-${CIRCLE_NODE_INDEX}.json"
       - store_artifacts:
           path: /tmp/aqme-mutation-artifacts
+      - store_artifacts:
+          path: /tmp/aqme-independent-artifacts
       - store_test_results:
           path: /tmp/aqme-test-artifacts/test-results
       - store_artifacts:

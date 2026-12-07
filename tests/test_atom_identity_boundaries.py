@@ -150,7 +150,8 @@ def test_cmin_resolves_each_record_before_scheduling_workers(nprocs):
     assert seen == [7, 7]
 
 
-def test_optimizer_cannot_silently_swap_atoms_of_the_same_element(monkeypatch):
+@pytest.mark.parametrize("backend", ["tblite", "mace"])
+def test_optimizer_cannot_silently_swap_atoms_of_the_same_element(monkeypatch, backend):
     import sys
     from ase.calculators.singlepoint import SinglePointCalculator
     from aqme.cmin import _run_famex_worker
@@ -167,7 +168,8 @@ def test_optimizer_cannot_silently_swap_atoms_of_the_same_element(monkeypatch):
             return {'converged':True, 'optimized_atoms':self.atoms}
 
     monkeypatch.setitem(sys.modules, 'famex', SimpleNamespace(Explorer=Explorer))
-    result, _, success, message = _run_famex_worker(mol, 'swapped', 0,1,None,'tblite','min',0.05,2)
+    monkeypatch.setattr('aqme.tblite_backend.optimize', lambda atoms, *args: Explorer(atoms).run())
+    result, _, success, message = _run_famex_worker(mol, 'swapped', 0,1,None,backend,'min',0.05,2)
     assert not success and 'identity' in message
     np.testing.assert_array_equal(result.GetConformer().GetPositions(), before)
 

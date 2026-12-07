@@ -751,12 +751,14 @@ def _create_logger(self, aqme_module, logger_1, logger_2, txt_yaml, error_setup)
     
     # Write header
     if not is_nested_call():
-        settings = json.dumps(runtime_metadata(self, aqme_module), sort_keys=True, default=str)
-        self.log.write(f"AQME v {aqme_version} {time_run} \nCitation: {aqme_ref}\nReproducibility settings: {settings}")
+        metadata_path = self.initial_dir / f"{aqme_module.upper()}_reproducib.json"
+        with metadata_path.open("w", encoding="utf-8") as metadata_file:
+            json.dump(runtime_metadata(self, aqme_module), metadata_file,
+                      indent=2, sort_keys=True, default=str)
+            metadata_file.write("\n")
+        self.log.write(f"AQME v {aqme_version} {time_run} \nCitation: {aqme_ref}")
         if aqme_module == "qdescp":
             self.log.write(f"QDESCP is used for descriptor generation, please cite:\n{qdescp_ref}\n")
-            if getattr(self, "geom_opt", True):
-                self.log.write(f"If you use the CMIN module, please cite:\n{famex_ref}\n")
     
     # Log command line if used
     if self.command_line:

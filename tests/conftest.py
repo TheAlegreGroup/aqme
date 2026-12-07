@@ -18,6 +18,7 @@ FAST_FILES = {
     "test_qdescp_conformer_parallelism.py",
     "test_version_source.py",
     "test_qdescp_empty_conformers.py",
+    "test_tblite_backend.py",
 }
 
 

@@ -60,6 +60,13 @@ def test_frequency_backend_evaluates_exact_input_without_optimizer(monkeypatch, 
     monkeypatch.setitem(sys.modules, "famex", SimpleNamespace(Explorer=no_optimization))
     monkeypatch.setitem(sys.modules, "famex.backends", SimpleNamespace(create_calculator=create_calculator))
     monkeypatch.setitem(sys.modules, "famex.analysis.frequency", SimpleNamespace(FrequencyAnalysis=FixedGeometryAnalysis))
+    def direct_frequencies(atoms, charge, mult):
+        assert (charge, mult) == (1, 2)
+        assert cmin._tblite_lock.locked()
+        analyzer = FixedGeometryAnalysis(atoms, MorsePotential(r0=0.75), verbose=0)
+        return analyzer.get_frequencies(), analyzer.get_normal_modes()
+
+    monkeypatch.setattr("aqme.tblite_backend.calculate_frequencies", direct_frequencies)
     result = obj._calculate_frequencies(mol, "saved_conf_0", 1, 2)
     assert result["frequencies"] == [-120.0, 50.0]
     assert result["n_negative"] == 1

@@ -48,6 +48,7 @@ setup(
         "cclib==1.8.1",
         "cffi==2.1.1",
         "morfeus-ml==0.8.0",
+        "ase==3.28.0",
     ],
     python_requires=">=3.14",
     include_package_data=True,

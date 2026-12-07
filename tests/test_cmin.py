@@ -112,6 +112,16 @@ def _make_fake_famex(monkeypatch, explorer_calls):
     monkeypatch.setitem(sys.modules, "famex.analysis.frequency", fake_frequency)
     # Backend imports are tested separately; these tests use fake calculators.
     monkeypatch.setattr(cmin, "_validate_backend_dependencies", lambda self: None)
+    # Exercise CMIN's direct TBLITE dispatch with the same result/failure fake.
+    # The real independence and geometry contracts are checked separately.
+    def fake_tblite_optimize(atoms, charge, mult, constraints, target, fmax, steps):
+        explorer = fake_famex.Explorer(
+            atoms=atoms, backend="tblite", target=target, strategy="local",
+            default_charge=charge, default_spin=mult, constraints=constraints, verbose=0,
+        )
+        return explorer.run(fmax=fmax, steps=steps)
+
+    monkeypatch.setattr("aqme.tblite_backend.optimize", fake_tblite_optimize)
     return fake_famex
 
 
@@ -286,7 +296,7 @@ def test_cmin_lazy_tblite_dependency_error_stops_batch(
     log = (tmp_path / "CMIN_data.dat").read_text()
     for text in (output, log):
         assert text.count("x  Required dependencies for CMIN backend") == 1
-        assert text.count("FAMEX optimisation [tblite]") == 1
+        assert text.count("TBLITE optimisation [tblite]") == 1
         assert "FAMEX optimisation failed" not in text
         assert "No conformers were successfully optimised" not in text
         assert "Time CMIN:" not in text

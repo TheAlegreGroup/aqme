@@ -161,8 +161,13 @@ Installation of extra requirements
 ++++++++++++++++++++++++++++++++++
 
 The YAML environment includes the xTB executable, TBLITE, and the TBLITE Python
-bindings. FAMEX is required for CMIN and for QDESCP's default geometry
-optimization (``geom_opt=True``). Install it with:
+bindings. CMIN with ``xtb``/``tblite`` and QDESCP's default geometry
+optimization (``geom_opt=True``) use TBLITE directly through ASE, including
+constraints, optional frequencies and transition-state refinement. ASE is an
+AQME dependency; FAMEX is not required for these workflows.
+
+FAMEX is required only for CMIN's optional ML backends (``aimnet2``, ``mace``,
+``orb``, ``so3lr`` and ``uma``). Install it and the chosen backend's dependencies:
 
 .. code-block:: shell
 
@@ -179,8 +184,7 @@ activate the AQME environment, and run the pip command above. On Debian/Ubuntu,
 install ``build-essential`` before source builds; on macOS, install the Xcode
 command line tools. CMake is provided by pip's isolated build dependencies.
 
-QDESCP with ``geom_opt=False`` uses the supplied geometries and does not require
-FAMEX. This skips optimization rather than replacing it with another optimizer.
+QDESCP with ``geom_opt=False`` uses the supplied geometries without optimization.
 
 CREST is an optional additional installation for workflows that require it
 (macOS and Linux):
@@ -305,7 +309,7 @@ Python and Python libraries
 *  progress
 *  cclib
 *  cffi
-*  FAMEX and ASE (CMIN)
+*  ASE and TBLITE (default CMIN and QDESCP refinement); FAMEX (optional CMIN ML backends)
 *  (opt) torch and the dependencies of the selected CMIN machine-learning backend
 
 Other requirements
@@ -378,7 +382,8 @@ complexes and constrained systems such as transition states)
 CMIN
 ++++
 
-Module used to refine conformers through geometry optimization with FAMEX.
+Module used to refine conformers through geometry optimization with TBLITE/ASE
+or optional FAMEX ML backends.
 It accepts SDF files and XYZ files, which are converted to SDF with Open Babel.
 Supported backends are:
 
@@ -388,6 +393,11 @@ Supported backends are:
 Distance, angle, and dihedral constraints are supported. Use ``target='ts'``
 for transition-state optimization and ``freq=True`` for vibrational analysis
 of the conformers that survive filtering.
+
+TBLITE receives both the resolved molecular charge and multiplicity. Earlier
+FAMEX 0.5.0 runs did not pass the multiplicity to its TBLITE calculator. This
+correction can change geometries and energies for nonstandard spin states in
+both CMIN and QDESCP's internal refinement.
 
 QPREP
 +++++
@@ -592,7 +602,7 @@ If you use QDESCP for descriptor generation, please cite:
 Additionally, please include the corresponding references for the following programs:  
   * If you used CSEARCH with RDKit methods: `RDKit <https://www.rdkit.org/>`__ 
   * If you used CSEARCH with CREST methods: `CREST <https://crest-lab.github.io/crest-docs/>`__ 
-  * If you used CMIN: `FAMEX <https://github.com/rlaplaza-lab/famex>`__ and the selected backend/model
+  * If you used CMIN with an ML backend: `FAMEX <https://github.com/rlaplaza-lab/famex>`__ and the selected backend/model
   * If you used CMIN with ``xtb`` or ``tblite``: `xTB <https://xtb-docs.readthedocs.io/en/latest/contents.html>`__ and `TBLITE <https://tblite.readthedocs.io/>`__
   * If you used QCORR: `cclib <https://cclib.github.io/>`__ 
   * If you used QDESCP with xTB: `xTB <https://xtb-docs.readthedocs.io/en/latest/contents.html>`__ 

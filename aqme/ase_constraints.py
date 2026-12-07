@@ -1,10 +1,10 @@
 """Apply CMIN internal coordinates and frozen positions as one constraint set.
 
-Imported only by the optional ASE/FAMEX optimization backend.
+Imported only by the optional geometry optimization backends.
 """
 
 import numpy as np
-from ase.constraints import FixInternals
+from ase.constraints import FixAtoms, FixInternals
 
 
 class FrozenInternals(FixInternals):
@@ -45,3 +45,18 @@ def coupled_famex_constraints(specs):
             groups[fields[0]].append([value, indices])
     return [FrozenInternals(frozen=sorted(set(frozen)), bonds=bonds,
                             angles_deg=angles, dihedrals_deg=dihedrals)]
+
+
+def constraints_from_specs(specs):
+    """Convert CMIN's validated, zero-based specifications directly to ASE."""
+    if not specs:
+        return []
+    if 'fixinternals_' in specs:
+        return coupled_famex_constraints(specs)
+    frozen = []
+    for spec in specs.split(';'):
+        kind, indices = spec.strip().split()
+        if kind != 'fix':
+            raise ValueError(f"Unsupported constraint: {spec}")
+        frozen.extend(int(index) for index in indices.split(','))
+    return [FixAtoms(indices=sorted(set(frozen)))]

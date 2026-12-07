@@ -40,13 +40,15 @@ Don't miss out the latest hands-on tutorials from our [YouTube channel](https://
 
 The YAML file installs Python 3.14, the latest published AQME release, Open Babel, xTB 6.8.0, and TBLITE with its Python bindings. Conda installs the required Fortran runtime libraries automatically; the old `libgfortran=14.2.0` workaround is unnecessary for xTB 6.8.0. The file uses conda-forge with `nodefaults` to prevent mixing incompatible conda runtime libraries, including those used by Open Babel.
 
-**CMIN and QDESCP's default geometry optimization require FAMEX:** install it with `python -m pip install famex`. Its native `libmolsymm` dependency may need a C++20 compiler when no matching wheel exists. On Windows with Python 3.14, install [Microsoft C++ Build Tools](https://learn.microsoft.com/en-us/cpp/build/vscpp-step-0-installation) with **Desktop development with C++**, then activate AQME in the developer prompt before installing FAMEX. Linux source builds need a C++ compiler (for example, `build-essential` on Debian/Ubuntu). See the [installation documentation](https://aqme.readthedocs.io/en/latest/Quickstart/setup.html) for details.
+**CMIN with `xtb`/`tblite` and QDESCP's default geometry optimization use TBLITE directly through ASE.** FAMEX is required only for CMIN's optional ML backends (`aimnet2`, `mace`, `orb`, `so3lr`, and `uma`); install it with `python -m pip install famex` and install the selected model's dependencies. See the [installation documentation](https://aqme.readthedocs.io/en/latest/Quickstart/setup.html) for details.
 
 CSEARCH uses RDKit by default: omit `--program` on the command line or `program` in Python calls. To use CREST, specify `--program crest` or `program='crest'`.
 
 QDESCP uses `xtb` by default, so `--program xtb` or `program='xtb'` can also be omitted. For the NMR workflow, explicitly select `--program nmr` or `program='nmr'`.
 
 For CMIN refinement, `--program xtb` uses GFN2-xTB through TBLITE. The supported backends are `xtb`, `tblite`, `aimnet2`, `mace`, `orb`, `so3lr`, and `uma`; inputs can be SDF or XYZ files.
+
+Direct TBLITE refinement explicitly uses both charge and multiplicity. This corrects FAMEX 0.5.0's omission of the multiplicity parameter; nonstandard-spin geometries and energies can therefore differ from earlier FAMEX-TBLITE runs.
 
 If you cloned this repository, create the environment from its root with `conda env create -f environment/env_aqme.yaml`. To use the checked-out source after activating it, run `python -m pip install -e .` from the repository root.
 
@@ -84,7 +86,7 @@ Dalmau, D; Jacot-Descombes, L.; Kalikadien, A.; Manzanilla, B.; Pidko, E. A.; Jo
 Additionally, please include the corresponding references for the following programs:  
   * If you used CSEARCH with RDKit methods or from SMILES: [RDKit](https://www.rdkit.org)  
   * If you used CSEARCH with CREST methods: [CREST](https://crest-lab.github.io/crest-docs)  
-  * If you used CMIN: [FAMEX](https://github.com/rlaplaza-lab/famex) and the selected backend/model
+  * If you used CMIN with an ML backend: [FAMEX](https://github.com/rlaplaza-lab/famex) and the selected backend/model
   * If you used CMIN with `xtb` or `tblite`: [xTB](https://xtb-docs.readthedocs.io/en/latest/contents.html) and [TBLITE](https://tblite.readthedocs.io/)
   * If you used QCORR: [cclib](https://cclib.github.io/)  
   * If you used QDESCP with xTB: [xTB](https://xtb-docs.readthedocs.io/en/latest/contents.html)

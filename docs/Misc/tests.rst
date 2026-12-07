@@ -128,6 +128,27 @@ chemical calculations dominate the total time.
 Reproducibility
 ---------------
 
+TBLITE refinement is checked in CI before installing FAMEX or ML dependencies.
+``tests/test_tblite_independent.py`` exercises native CMIN, QDESCP, frequencies,
+transition-state refinement, CLI calls and process workers while forbidding
+FAMEX imports. Its methane regression starts from real CSEARCH SDFs with the
+same coordinates and verifies distinct C-H bond lengths for the neutral
+singlet, dication singlet and neutral triplet. Both CMIN and QDESCP are checked
+against independent ASE/TBLITE optimizations, using SDF states, user overrides,
+and separate charge-only and multiplicity-only overrides, with mapped and
+unmapped atoms. ``tests/test_tblite_parity.py`` compares the direct backend with
+FAMEX 0.5.0 using the same inputs and options: neutral, cationic, anionic and
+radical molecules, stored states and explicit charge/multiplicity overrides,
+mapped and reordered atoms, frozen atoms and internal constraints. Coordinates
+are compared atom by atom without alignment (absolute tolerance 0.0005 Angstrom),
+energies within 0.00002 eV, and TS frequencies within 0.5 cm\ :sup:`-1` plus
+0.05% relative tolerance for the reference's numerical Hessian noise. The TS
+coordinate comparison uses ``opt_fmax=0.005`` to resolve shallow modes.
+Nonstandard spin states are checked against ASE/TBLITE with the requested
+multiplicity: FAMEX 0.5.0 silently omitted that calculator parameter, so those
+geometries and energies intentionally change to use the correct spin state.
+``AQME_REQUIRE_TBLITE_PARITY=1`` makes a missing parity reference fail CI.
+
 The release version is maintained in ``aqme/_version.py``. Packaging, log
 headers, citations, documentation, and ``aqme.__version__`` read that value.
 Interfaces can import ``aqme.__version__`` without loading chemistry backends.

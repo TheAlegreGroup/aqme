@@ -10,7 +10,8 @@ General
      Lists can also be used
      (i.e. [FILE1.sdf, FILE2.sdf] or \*.sdf).
    program : str, default=xtb
-     FAMEX backend used for geometry optimization. xTB uses the tblite backend.
+     Geometry optimization backend. xTB uses TBLITE directly through ASE;
+     machine-learning backends use FAMEX.
      Current options: 'xtb', 'tblite', 'aimnet2', 'mace', 'orb', 'so3lr', 'uma'.
      The 'xtb' and 'tblite' options use GFN2-xTB.
    w_dir_main : str, default=os.getcwd()
@@ -20,10 +21,10 @@ General
    varfile : str, default=None
      Option to parse the variables using a yaml file (specify the filename)
    charge : int, default=None
-     Charge for FAMEX calculations. If not set, read from SDF 'Real charge'
+     Charge for geometry optimization. If not set, read from SDF 'Real charge'
      property; if missing, infer the molecular formal charge.
    mult : int, default=None
-     Multiplicity for FAMEX calculations. If not set, read from SDF 'Mult'
+     Multiplicity for geometry optimization. If not set, read from SDF 'Mult'
      property; if missing, infer it from the radical-electron count.
    ewin_cmin : float, default=50.0
      Energy window in kcal/mol to discard conformers after optimization.
@@ -34,22 +35,22 @@ General
    rms_threshold : float, default=0.25
      RMS difference threshold for the second filter.
    opt_fmax : float, default=0.05
-     Convergence criterion (max force, eV/Å) for the BFGS optimizer in FAMEX.
+     Convergence criterion (max force, eV/Å). Minima use ASE L-BFGS.
    opt_steps : int, default=1000
-     Maximum number of BFGS steps.
+     Maximum number of optimization steps.
    constraints_atoms : list, default=[]
      Frozen atoms as [AT1, AT2, ...] or [[AT1], [AT2], ...]. Use atom-map
      numbers for mapped molecules, otherwise zero-based atom indices.
    constraints_dist : list of lists, default=[]
-     Distance constraints for FAMEX FixInternals as [[AT1,AT2,DIST], ...].
+     Distance constraints for ASE FixInternals as [[AT1,AT2,DIST], ...].
    constraints_angle : list of lists, default=[]
-     Angle constraints for FAMEX FixInternals as [[AT1,AT2,AT3,ANGLE], ...].
+     Angle constraints for ASE FixInternals as [[AT1,AT2,AT3,ANGLE], ...].
      Angles are specified in degrees.
    constraints_dihedral : list of lists, default=[]
-     Dihedral constraints for FAMEX FixInternals as [[AT1,AT2,AT3,AT4,DIHEDRAL], ...].
+     Dihedral constraints for ASE FixInternals as [[AT1,AT2,AT3,AT4,DIHEDRAL], ...].
      Dihedrals are specified in degrees.
    target : str, default='minima'
-     Optimization target for FAMEX. Accepted values: 'minima' and 'ts'.
+     Optimization target. Accepted values: 'minima' and 'ts'.
    freq : bool, default=False
      If True, calculates vibrational frequencies at the saved geometries after
      filtering and final clustering, without further optimization.
@@ -61,7 +62,7 @@ General
 
 #####################################################.
 #          This file stores the CMIN class          #
-#        Conformer refinement via FAMEX backend       #
+#       Conformer refinement via TBLITE or FAMEX      #
 #####################################################.
 
 import os
@@ -103,10 +104,10 @@ from aqme.atom_indices import (
 )
 from aqme.filter import conformer_filters, cluster_conformers
 
-SUPPORTED_FAMEX_BACKENDS = {"xtb", "tblite", "aimnet2", "mace", "orb", "so3lr", "uma"}
+SUPPORTED_CMIN_BACKENDS = {"xtb", "tblite", "aimnet2", "mace", "orb", "so3lr", "uma"}
 # Import the calculator interfaces too, so missing native libraries and
 # transitive dependencies are caught before any conformers are submitted.
-FAMEX_BACKEND_IMPORTS = {
+BACKEND_IMPORTS = {
     "tblite": ("tblite.ase",),
     "aimnet2": ("torch",),
     "mace": ("torch", "mace.calculators"),
@@ -167,10 +168,10 @@ def normalize_cmin_backend(args):
     backend = getattr(args, "program", None) or "xtb"
     backend = str(backend).lower()
 
-    if backend not in SUPPORTED_FAMEX_BACKENDS:
+    if backend not in SUPPORTED_CMIN_BACKENDS:
         raise ValueError(
             f"Method '{backend}' is not supported. "
-            f"Choose one of: {', '.join(sorted(SUPPORTED_FAMEX_BACKENDS))}"
+            f"Choose one of: {', '.join(sorted(SUPPORTED_CMIN_BACKENDS))}"
         )
 
     if backend == "xtb":
@@ -213,7 +214,7 @@ def _init_worker_env():
 
 
 def _run_famex_worker(mol, conf_name, charge, mult, constraints, program, target, fmax, steps):
-    """Run a single FAMEX local minimisation.
+    """Run a single TBLITE or FAMEX local optimization.
 
     Top-level (picklable) counterpart of ``cmin._optimize_with_famex``, used
     so that tblite optimisations can be dispatched to a ``ProcessPoolExecutor``
@@ -226,24 +227,28 @@ def _run_famex_worker(mol, conf_name, charge, mult, constraints, program, target
     tuple : (mol, energy_kcal, success, log_message)
     """
     try:
-        import famex
-
         ase_atoms = _build_ase_atoms(mol, charge, mult)
-        if constraints and 'fixinternals_' in constraints:
-            from aqme.ase_constraints import coupled_famex_constraints
-            constraints = coupled_famex_constraints(constraints)
+        if program == "tblite":
+            from aqme.tblite_backend import optimize
+            result = optimize(ase_atoms, charge, mult, constraints, target, fmax, steps)
+        else:
+            import famex
 
-        explorer = famex.Explorer(
-            atoms=ase_atoms,
-            backend=program,
-            target=target,
-            strategy="local",
-            default_charge=charge,
-            default_spin=mult,
-            constraints=constraints,
-            verbose=0,
-        )
-        result = explorer.run(fmax=fmax, steps=steps)
+            if constraints and 'fixinternals_' in constraints:
+                from aqme.ase_constraints import coupled_famex_constraints
+                constraints = coupled_famex_constraints(constraints)
+
+            explorer = famex.Explorer(
+                atoms=ase_atoms,
+                backend=program,
+                target=target,
+                strategy="local",
+                default_charge=charge,
+                default_spin=mult,
+                constraints=constraints,
+                verbose=0,
+            )
+            result = explorer.run(fmax=fmax, steps=steps)
 
         if not result.get("converged", False):
             raise ValueError(f"Optimization did not converge within {steps} steps")
@@ -276,7 +281,8 @@ def _run_famex_worker(mol, conf_name, charge, mult, constraints, program, target
         # ValueError. Preserve those failures across process boundaries too.
         if _is_backend_dependency_error(exc):
             raise CMINDependencyError(str(exc)) from exc
-        message = f"\nx  FAMEX optimisation failed for {conf_name}: {exc}"
+        engine = "TBLITE" if program == "tblite" else "FAMEX"
+        message = f"\nx  {engine} optimisation failed for {conf_name}: {exc}"
         return mol, 0.0, False, message
 
 
@@ -291,9 +297,9 @@ class cmin:
     _tblite_lock = threading.Lock()
 
     """
-    Conformer refinement using a FAMEX backend (default: xTB/tblite).
+    Conformer refinement using TBLITE/ASE or optional FAMEX ML backends.
 
-    Reads conformers from SDF files, optimizes them using FAMEX, applies 
+    Reads conformers from SDF files, optimizes their geometries, applies
     energy/RMSD filters, and writes the results to SDF format.
 
     Parameters
@@ -367,7 +373,7 @@ class cmin:
     # ------------------------------------------------------------------
 
     def _validate_program(self):
-        """Check that the requested FAMEX backend is importable."""
+        """Check dependencies, requiring FAMEX only for ML backends."""
         try:
             self.args = normalize_cmin_backend(self.args)
         except ValueError as exc:
@@ -375,14 +381,15 @@ class cmin:
             self.args.log.finalize()
             sys.exit(1)
 
-        try:
-            import famex 
-        except ImportError:
-            self.args.log.write(
-                "\nx  FAMEX is not installed. Install it with: pip install famex"
-            )
-            self.args.log.finalize()
-            sys.exit(1)
+        if self.args.program != "tblite":
+            try:
+                import famex
+            except ImportError:
+                self.args.log.write(
+                    "\nx  FAMEX is not installed. Install it with: pip install famex"
+                )
+                self.args.log.finalize()
+                sys.exit(1)
 
         self._validate_backend_dependencies()
 
@@ -391,7 +398,7 @@ class cmin:
         backend = self.args.program
         try:
             import_module("ase")
-            for module in FAMEX_BACKEND_IMPORTS[backend]:
+            for module in BACKEND_IMPORTS[backend]:
                 import_module(module)
         except Exception as exc:
             self._abort_backend_dependency_error(exc)
@@ -460,7 +467,7 @@ class cmin:
         sys.exit(1)
 
     def _validate_target(self):
-        """Validate and normalize the requested FAMEX optimization target."""
+        """Validate and normalize the requested optimization target."""
         target = getattr(self.args, "target", None)
         if target in [None, ""]:
             target = "minima"
@@ -476,11 +483,13 @@ class cmin:
         self.args.target = target
 
     def _get_famex_target(self):
-        """Return the FAMEX Explorer target for the current optimization mode."""
+        """Return the target for either optimization backend."""
         return "ts" if getattr(self.args, "target", "minima") == "ts" else "minima"
 
     def _log_famex_citation(self):
         """Log the recommended FAMEX citation the first time it is used."""
+        if self.args.program == "tblite":
+            return
         if getattr(self, "_famex_citation_logged", False):
             return
         if is_nested_call():
@@ -591,7 +600,7 @@ class cmin:
         return charge, mult
 
     def _determine_charge_mult(self, sdf_file):
-        """Return (charge, mult) to pass to FAMEX.
+        """Return (charge, mult) to pass to the optimization backend.
 
         Priority: user arg > SDF property > default (0, 1).
         """
@@ -617,7 +626,7 @@ class cmin:
 
         return int(charge), int(mult)
     # ------------------------------------------------------------------
-    # Core FAMEX optimisation
+    # Core geometry optimization
     # ------------------------------------------------------------------
 
     def _mol_to_ase_atoms(self, mol, charge, mult):
@@ -764,11 +773,11 @@ class cmin:
         self._add_fixinternals_specs(specs, constraints_dihedral, 4, "dihedral", "constraints_dihedral", n_atoms)
 
         constraints_str = "; ".join(specs)
-        self.args.log.write(f"\n   Applying FAMEX constraints: {constraints_str}")
+        self.args.log.write(f"\n   Applying constraints: {constraints_str}")
         return constraints_str
 
     def _optimize_with_famex(self, mol, conf_name, charge, mult, constraints=None):
-        """Run a single FAMEX local minimisation.
+        """Run a single TBLITE or FAMEX local optimization.
 
         Parameters
         ----------
@@ -785,9 +794,8 @@ class cmin:
         -------
         tuple : (mol, energy_kcal, success)
         """
-        import famex
-
-        self.args.log.write(f"\no  FAMEX optimisation [{self.args.program}] ({conf_name})")
+        engine = "TBLITE" if self.args.program == "tblite" else "FAMEX"
+        self.args.log.write(f"\no  {engine} optimisation [{self.args.program}] ({conf_name})")
 
         target = self._get_famex_target()
         fmax = getattr(self.args, "opt_fmax", 0.05)
@@ -812,11 +820,9 @@ class cmin:
         return mol, energy_kcal, success
 
     def _calculate_frequencies(self, mol, conf_label, charge, mult):
-        """Calculate vibrational frequencies for a given conformer using the FAMEX analysis module."""
-        from famex.backends import create_calculator
-        from famex.analysis.frequency import FrequencyAnalysis
-
-        self.args.log.write(f"\no  FAMEX frequency calculation [{self.args.program}] ({conf_label})")
+        """Calculate frequencies at a saved conformer with its selected backend."""
+        engine = "TBLITE" if self.args.program == "tblite" else "FAMEX"
+        self.args.log.write(f"\no  {engine} frequency calculation [{self.args.program}] ({conf_label})")
 
         try:
             ase_atoms = self._mol_to_ase_atoms(mol, charge, mult)
@@ -826,15 +832,21 @@ class cmin:
             lock = cmin._tblite_lock if self.args.program == "tblite" else contextlib.nullcontext()
             with open(os.devnull, "w", encoding="utf-8") as devnull:
                 with lock, contextlib.redirect_stdout(devnull), contextlib.redirect_stderr(devnull):
-                    calc = create_calculator(
-                        backend=self.args.program, model_name=None, model_path=None,
-                        device=None, default_charge=charge, default_spin=mult,
-                        charge=charge, mult=mult, needs_hessian=True, verbose=0,
-                    )
                     active_atoms = ase_atoms
-                    freq_analyzer = FrequencyAnalysis(active_atoms, calc, verbose=0)
-                    frequencies = freq_analyzer.get_frequencies()
-                    normal_modes = freq_analyzer.get_normal_modes() # Returns (3N x M) matrix
+                    if self.args.program == "tblite":
+                        from aqme.tblite_backend import calculate_frequencies
+                        frequencies, normal_modes = calculate_frequencies(active_atoms, charge, mult)
+                    else:
+                        from famex.backends import create_calculator
+                        from famex.analysis.frequency import FrequencyAnalysis
+                        calc = create_calculator(
+                            backend=self.args.program, model_name=None, model_path=None,
+                            device=None, default_charge=charge, default_spin=mult,
+                            charge=charge, mult=mult, needs_hessian=True, verbose=0,
+                        )
+                        freq_analyzer = FrequencyAnalysis(active_atoms, calc, verbose=0)
+                        frequencies = freq_analyzer.get_frequencies()
+                        normal_modes = freq_analyzer.get_normal_modes() # Returns (3N x M) matrix
 
             freq_values = [float(freq) for freq in np.asarray(frequencies).ravel()]
             imaginary_analysis = []
@@ -866,7 +878,7 @@ class cmin:
             if _is_backend_dependency_error(exc):
                 self._abort_backend_dependency_error(exc)
             self.args.log.write(
-                f"\nx  FAMEX frequency calculation failed for {conf_label}: {exc}"
+                f"\nx  {engine} frequency calculation failed for {conf_label}: {exc}"
             )
             return None
 
@@ -1016,7 +1028,7 @@ class cmin:
             fmax = getattr(self.args, "opt_fmax", 0.05)
             steps = getattr(self.args, "opt_steps", 1000)
             for task in tasks:
-                self.args.log.write(f"\no  FAMEX optimisation [{self.args.program}] ({task[1]})")
+                self.args.log.write(f"\no  TBLITE optimisation [{self.args.program}] ({task[1]})")
 
             executor = concurrent.futures.ProcessPoolExecutor(
                 max_workers=nprocs, mp_context=multiprocessing.get_context(start_method),

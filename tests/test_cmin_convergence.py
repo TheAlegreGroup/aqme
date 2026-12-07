@@ -24,6 +24,7 @@ def backend_result(monkeypatch):
     result = {"optimized_atoms": atoms, "converged": True}
     explorer = SimpleNamespace(run=lambda **kwargs: result)
     monkeypatch.setitem(sys.modules, "famex", SimpleNamespace(Explorer=lambda **kwargs: explorer))
+    monkeypatch.setattr("aqme.tblite_backend.optimize", lambda *args: result)
     return mol, atoms, result
 
 

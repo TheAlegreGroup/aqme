@@ -69,7 +69,6 @@ def test_real_cli_qdescp_zero_charge_singlet_override_reaches_xtb(tmp_path, monk
 def test_real_cli_cmin_override_is_kept_by_qprep(tmp_path, monkeypatch, mapped):
     if not all(shutil.which(executable) for executable in ['xtb','obabel']):
         pytest.skip('Native xTB/OpenBabel required')
-    pytest.importorskip('molsymm')
     monkeypatch.chdir(tmp_path)
     value = Chem.MolFromSmiles('[H:7][H:19]' if mapped else '[H][H]')
     conf = Chem.Conformer(2)
