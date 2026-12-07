@@ -74,9 +74,11 @@ def test_linear_rigid_body_projection_preserves_bond_stretch(direction):
     basis = tblite_backend.translation_rotation_basis(atoms)
     # A linear molecule has three translations and only two rotations.
     assert basis.shape == (6, 5)
-    np.testing.assert_allclose(basis.T @ basis, np.eye(5), atol=1e-14)
+    # SVD roundoff varies across LAPACK builds (CI observed ~1.3e-14).
+    # This still easily detects projecting out any of the physical stretch.
+    np.testing.assert_allclose(basis.T @ basis, np.eye(5), rtol=0, atol=1e-12)
     stretch = np.concatenate([-direction, direction])
-    np.testing.assert_allclose(basis.T @ stretch, 0, atol=1e-14)
+    np.testing.assert_allclose(basis.T @ stretch, 0, rtol=0, atol=1e-12)
     # The Hessian of a harmonic bond must retain its restoring curvature.
     hessian = np.outer(stretch, stretch)
-    np.testing.assert_allclose(tblite_backend.project_hessian(hessian, basis), hessian, atol=1e-14)
+    np.testing.assert_allclose(tblite_backend.project_hessian(hessian, basis), hessian, rtol=0, atol=1e-12)
