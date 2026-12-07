@@ -40,7 +40,7 @@ Don't miss out the latest hands-on tutorials from our [YouTube channel](https://
 
 The YAML file installs Python 3.14, the latest published AQME release, Open Babel, xTB 6.8.0, and TBLITE with its Python bindings. Conda installs the required Fortran runtime libraries automatically; the old `libgfortran=14.2.0` workaround is unnecessary for xTB 6.8.0. The file uses conda-forge with `nodefaults` to prevent mixing incompatible conda runtime libraries, including those used by Open Babel.
 
-**CMIN with `xtb`/`tblite` and QDESCP's default geometry optimization use TBLITE directly through ASE.** FAMEX is required only for CMIN's optional ML backends (`aimnet2`, `mace`, `orb`, `so3lr`, and `uma`); install it with `python -m pip install famex` and install the selected model's dependencies. See the [installation documentation](https://aqme.readthedocs.io/en/latest/Quickstart/setup.html) for details.
+**CMIN with `xtb`/`tblite` and QDESCP's default geometry optimization use TBLITE directly through ASE.** FAMEX is required only for CMIN's optional ML backends (`aimnet2`, `mace`, `orb`, `so3lr`, and `uma`); install it with `python -m pip install famex==0.6.0` and install the selected model's dependencies. See the [installation documentation](https://aqme.readthedocs.io/en/latest/Quickstart/setup.html) for details.
 
 CSEARCH uses RDKit by default: omit `--program` on the command line or `program` in Python calls. To use CREST, specify `--program crest` or `program='crest'`.
 

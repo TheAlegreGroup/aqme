@@ -157,6 +157,18 @@ multiplicity: FAMEX 0.5.0 silently omitted that calculator parameter, so those
 geometries and energies intentionally change to use the correct spin state.
 ``AQME_REQUIRE_TBLITE_PARITY=1`` makes a missing parity reference fail CI.
 
+``tests/test_cmin_mace_states.py`` checks CMIN with the real MACE-OMOL-0 model
+through FAMEX 0.6.0. Neutral singlet, dication singlet and neutral triplet
+methane start from identical coordinates. Saved geometries and energies must
+match independent ASE/MACE optimizations, and changing charge alone or
+multiplicity alone must change C-H bond lengths. The tests cover inherited
+SDF states, combined and separate option overrides (including charge 0 and
+multiplicity 1), mapped hydrogens, and both filtered and all-conformer SDFs.
+The coordinate tolerance of 0.00006 Angstrom accommodates SDF rounding;
+the energy tolerance is 0.000001 eV. ``AQME_REQUIRE_MACE_STATE=1`` makes missing
+MACE/FAMEX dependencies fail CI. Existing mocked state-handoff tests remain
+useful for filtering, clustering, parallel work and frequency-call coverage.
+
 ``tests/test_qdescp_geometry_handoff.py`` captures actual MORFEUS xTB execution
 calls while running real CSEARCH, TBLITE refinement and descriptor calculations.
 It compares every coordinate and atom row against the saved CMIN geometry with

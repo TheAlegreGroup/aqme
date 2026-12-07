@@ -78,7 +78,7 @@ jobs:
           fi
 
           # Optional ML backends and the pinned pre-migration parity reference.
-          pip install famex==0.5.0 libmolsymm==2.0.0
+          pip install famex==0.6.0
           pip install mace-torch==0.3.17
       - save_cache:
           key: aqme-pip-v1-{{ arch }}-{{ checksum "environment/env_aqme.yaml" }}-{{ checksum "setup.py" }}
@@ -90,6 +90,8 @@ jobs:
           export OMP_NUM_THREADS=1
           export OPENBLAS_NUM_THREADS=1
           export MKL_NUM_THREADS=1
+          # Require the real MACE electronic-state geometry regression.
+          export AQME_REQUIRE_MACE_STATE=1
           # A missing reference must fail CI instead of skipping geometry parity.
           export AQME_REQUIRE_TBLITE_PARITY=1
           test "$CIRCLE_NODE_TOTAL" = 3

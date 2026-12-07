@@ -42,6 +42,14 @@ unpaired-electron count receive ``mult - 1`` at that boundary. The singlet-tripl
 gap descriptor intentionally performs an additional triplet calculation for
 singlet inputs; it does not change the molecule's saved electronic state.
 
+For CMIN with ``program='mace'``, FAMEX 0.6.0 passes the effective charge and
+multiplicity to MACE-OMOL-0 through ASE's ``charge`` and ``spin`` metadata.
+Changing either value can change the optimized geometry and energy, even from
+identical starting coordinates. The size of the change depends on the molecule
+and electronic states; distinct states need not have distinct geometries.
+``tests/test_cmin_mace_states.py`` verifies the real CMIN results against direct
+MACE-OMOL-0 optimizations, including inherited SDF states and user overrides.
+
 QDESCP keeps separate files with identical SMILES but different electronic
 states. Boltzmann averaging requires one electronic state per molecule; a
 mixed-state ensemble is reported and omitted rather than averaged across

@@ -141,6 +141,9 @@ def _conformer_alignment_query(reference):
             atom.SetAtomMapNum(0)
     parameters = Chem.SubstructMatchParameters()
     parameters.useChirality = False
+    # This overload otherwise searches for up to 1000 matches, enumerating
+    # symmetry-equivalent hydrogens even though we only use the first match.
+    parameters.maxMatches = 1
     parameters.setExtraFinalCheck(
         lambda target, match: all(match[index] == reference_maps[label]
                                  for label, index in original_maps.items())
@@ -173,6 +176,7 @@ def align_conformer_atoms(reference, mol):
             atom.SetAtomMapNum(0)
     parameters = Chem.SubstructMatchParameters()
     parameters.useChirality = True
+    parameters.maxMatches = 1
     parameters.setExtraFinalCheck(
         lambda target_mol, match: all(match[index] == maps[label] for label, index in reference_maps.items())
         and all(atom.GetIsotope() == target_mol.GetAtomWithIdx(match[index]).GetIsotope()

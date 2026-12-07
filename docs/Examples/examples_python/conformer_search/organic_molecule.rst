@@ -59,8 +59,7 @@ Minimizing the conformations
 ----------------------------
 
 Back to our conformers generated using rdkit we might be interested in running 
-an energy minimization using GFN2-xTB through TBLITE. CMIN uses FAMEX for this
-step; install it with ``python -m pip install famex`` if needed.
+an energy minimization using GFN2-xTB through TBLITE. 
 
 .. code:: python 
 

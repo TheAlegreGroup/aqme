@@ -167,11 +167,11 @@ constraints, optional frequencies and transition-state refinement. ASE is an
 AQME dependency; FAMEX is not required for these workflows.
 
 FAMEX is required only for CMIN's optional ML backends (``aimnet2``, ``mace``,
-``orb``, ``so3lr`` and ``uma``). Install it and the chosen backend's dependencies:
+``orb``, ``so3lr`` and ``uma``). Install FAMEX 0.6.0, then install the chosen backend's dependencies:
 
 .. code-block:: shell
 
-   python -m pip install famex
+   python -m pip install famex==0.6.0
 
 FAMEX depends on the native ``libmolsymm`` package. If no wheel matches the
 Python version and operating system, pip builds it from source and needs a

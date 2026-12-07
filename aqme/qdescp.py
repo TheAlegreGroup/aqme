@@ -163,6 +163,10 @@ from aqme.csearch.utils import (
 # because its descriptors are calculated with PTB (no solvation available)
 SOLVENT_KEYWORDS = ("--alpb", "--gbsa", "-g", "--cosmo", "--tmcosmo", "--cpcmx")
 
+# Keep 15 significant digits in CSVs to suppress binary floating-point tails
+# without rounding small descriptors to zero. Calculations and JSON stay intact.
+QDESCP_CSV_FLOAT_FORMAT = "%.15g"
+
 # per-row CSEARCH settings of a CSV that are copied to the CSV of each
 # SMILES_<name> column when QDESCP runs a CSV with several SMILES columns
 MULTI_SMILES_SETTINGS_COLS = (
@@ -1051,7 +1055,9 @@ class qdescp:
                 )
                 if not complete_rows.any():
                     self.success = False
-            merged_df.loc[complete_rows].to_csv(paths[level], index=None, header=True)
+            merged_df.loc[complete_rows].to_csv(
+                paths[level], index=None, header=True, float_format=QDESCP_CSV_FLOAT_FORMAT
+            )
 
         self._log_success(name_db, csv_basename)
 
@@ -1851,7 +1857,7 @@ class qdescp:
         # Save full data
         combined_df.to_csv(
             Path(dat_dir).joinpath(os.path.basename(paths['full'])),
-            index=None, header=True
+            index=None, header=True, float_format=QDESCP_CSV_FLOAT_FORMAT
         )
         
         # Save descriptor subsets
@@ -1860,7 +1866,7 @@ class qdescp:
             subset_df = combined_df[descriptors]
             subset_df.to_csv(
                 Path(dat_dir).joinpath(os.path.basename(paths[level])),
-                index=None, header=True
+                index=None, header=True, float_format=QDESCP_CSV_FLOAT_FORMAT
             )
             
     def _save_clean_data(self, clean_df, paths):
@@ -1870,12 +1876,16 @@ class qdescp:
             clean_df (DataFrame): Cleaned data
             paths (dict): Output file paths
         """
-        clean_df.to_csv(paths['full'], index=None, header=True)
+        clean_df.to_csv(
+            paths['full'], index=None, header=True, float_format=QDESCP_CSV_FLOAT_FORMAT
+        )
 
         for level in ['denovo', 'interpret']:
             descriptors = find_level_names(clean_df, level, extra_cols=getattr(self, '_input_extra_cols', None))
             subset_df = clean_df[descriptors]
-            subset_df.to_csv(paths[level], index=None, header=True)
+            subset_df.to_csv(
+                paths[level], index=None, header=True, float_format=QDESCP_CSV_FLOAT_FORMAT
+            )
             
     def _log_success(self, name_db, csv_basename):
         """Log successful file creation.
@@ -2469,7 +2479,7 @@ class qdescp:
                 continue
             data['code_name'] = data['code_name'].astype(str)
             data = data.sort_values('code_name', key=lambda values: values.map(order), kind='stable')
-            data.to_csv(csv_file, index=False)
+            data.to_csv(csv_file, index=False, float_format=QDESCP_CSV_FLOAT_FORMAT)
 
 
     def qdescp_nmr_workflow(self, boltz_dir):

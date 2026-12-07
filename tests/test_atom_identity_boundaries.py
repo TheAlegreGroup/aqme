@@ -454,6 +454,30 @@ def test_mapped_atoms_survive_permutation_and_xyz_identity_transfer(smiles):
     assert atom_map_to_index(target) == atom_map_to_index(source)
 
 
+@pytest.mark.parametrize('smiles', [
+    'Cl[Pd](Cl)([P+](C)(C)C)[N+](C)(C)C', 'CC(C)(C)C',
+])
+def test_symmetric_conformer_alignment_stops_after_a_valid_match(monkeypatch, smiles):
+    reference = Chem.AddHs(Chem.MolFromSmiles(smiles))
+    reference.SetProp('SMILES_INPUT', smiles)
+    reordered = Chem.RenumberAtoms(reference, list(reversed(range(reference.GetNumAtoms()))))
+    get_isotope = Chem.Atom.GetIsotope
+    checks = 0
+
+    def counted_isotope(atom):
+        nonlocal checks
+        checks += 1
+        # Count actual atom-identity checks rather than relying on a wall-clock
+        # cutoff. Searching equivalent matches used to take minutes for Pd.
+        assert checks <= 8 * reference.GetNumAtoms(), 'Alignment kept searching after a valid match'
+        return get_isotope(atom)
+
+    monkeypatch.setattr(Chem.Atom, 'GetIsotope', counted_isotope)
+    aligned = align_conformer_atoms(reference, reordered)
+    assert 0 < checks <= 8 * reference.GetNumAtoms()
+    assert Chem.MolToSmiles(aligned) == Chem.MolToSmiles(reference)
+
+
 def test_racerts_freeze_survives_aqme_post_minimization(tmp_path, monkeypatch):
     import sys
     mol = molecule('C(O[H:1])C')
