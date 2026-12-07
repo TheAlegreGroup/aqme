@@ -386,7 +386,7 @@ class cmin:
                 import famex
             except ImportError:
                 self.args.log.write(
-                    "\nx  FAMEX is not installed. Install it with: pip install famex"
+                    "\nx  FAMEX is not installed. Install it with: pip install famex==0.6.0"
                 )
                 self.args.log.finalize()
                 sys.exit(1)
