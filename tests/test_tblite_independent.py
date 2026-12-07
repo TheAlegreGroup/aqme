@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 import numpy as np
+import pandas as pd
 import pytest
 from rdkit import Chem
 from rdkit.Chem import AllChem
@@ -34,6 +35,94 @@ def forbid_famex(monkeypatch):
         if name == "famex" or name.startswith("famex."):
             monkeypatch.delitem(sys.modules, name)
     monkeypatch.setattr(sys, "meta_path", [NoFamex(), *sys.meta_path])
+
+
+def test_native_cli_aminoalcohols_csv_keeps_every_molecule_and_conformer(tmp_path):
+    """Racemic and stereo-defined CSV entries must survive CSEARCH/CMIN/QDESCP."""
+    if not all(shutil.which(executable) for executable in ("xtb", "obabel")):
+        if os.environ.get("AQME_REQUIRE_TBLITE_PARITY") == "1":
+            pytest.fail("CI must provide native xTB and Open Babel for QDESCP integration")
+        pytest.skip("Native xTB and Open Babel required for descriptor integration")
+    fixture = (Path(__file__).resolve().parents[1] /
+               "Example_workflows/QDESCP_descriptor_gen/Organics_CSV_SMILES/CSV/aminoalcohols.csv")
+    source = tmp_path / "aminoalcohols.csv"
+    shutil.copyfile(fixture, source)
+    original = source.read_bytes()
+    process = subprocess.run(
+        [sys.executable, "-m", "aqme", "--qdescp", "--input", "aminoalcohols.csv"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=240,
+    )
+    output = process.stdout + process.stderr
+    assert process.returncode == 0, output
+    assert "QDESCP raised an exception" not in output
+    assert "Excluding rows without successful descriptor results" not in output
+    assert "FAMEX" not in output
+    assert source.read_bytes() == original
+    expected = pd.read_csv(source)
+    for level in ("denovo", "interpret", "full"):
+        table = pd.read_csv(tmp_path / f"AQME-ROBERT_{level}_aminoalcohols.csv")
+        assert table["code_name"].tolist() == expected["code_name"].tolist()
+        assert table["SMILES"].tolist() == expected["SMILES"].tolist()
+        assert np.isfinite(table["HOMO-LUMO gap"].to_numpy(dtype=float)).all()
+        for symbol in ("O", "N"):
+            assert np.isfinite(table[f"{symbol}_Partial charge"].to_numpy(dtype=float)).all()
+    assert 'Pattern "O" validated' in output
+    assert 'Pattern "N" validated' in output
+
+    def check_geometry_stereo(mol, query, stage):
+        # Reassign stereo from the actual coordinates: retained SDF tags alone
+        # would not detect a stereocenter inverted by geometry optimization.
+        geometry = Chem.Mol(mol)
+        Chem.RemoveStereochemistry(geometry)
+        Chem.AssignStereochemistryFrom3D(geometry, replaceExistingTags=True)
+        Chem.AssignStereochemistry(geometry, cleanIt=True, force=True)
+        assert geometry.GetNumAtoms() == query.GetNumAtoms(), stage
+        assert geometry.HasSubstructMatch(query, useChirality=True), f"Changed input stereo in {stage}"
+        return tuple(label for _, label in Chem.FindMolChiralCenters(geometry, includeUnassigned=False))
+
+    racemic_realizations = {}
+    defined_entries = []
+    for row in expected.itertuples(index=False):
+        code = row.code_name
+        input_mol = Chem.MolFromSmiles(row.SMILES)
+        centers = Chem.FindMolChiralCenters(input_mol, includeUnassigned=True)
+        if any(label != "?" for _, label in centers):
+            defined_entries.append(code)
+        query = Chem.AddHs(input_mol)
+        for stage, sdf in (
+            ("CSEARCH", tmp_path / "CSEARCH" / f"{code}_rdkit.sdf"),
+            ("CMIN all conformers", tmp_path / "CMIN/All_confs" / f"{code}_rdkit_all_confs.sdf"),
+        ):
+            records = load_sdf(sdf)
+            assert records
+            for record in records:
+                check_geometry_stereo(record, query, f"{code}: {stage}")
+        conformers = load_sdf(tmp_path / "CMIN" / f"{code}_rdkit.sdf")
+        assert conformers
+        realized = {check_geometry_stereo(record, query, f"{code}: CMIN filtered") for record in conformers}
+        if any(label == "?" for _, label in centers):
+            racemic_realizations[code] = realized
+        results = sorted((tmp_path / "QDESCP").glob(f"{code}_rdkit_conf_*.json"))
+        assert len(results) == len(conformers), f"Dropped a conformer of {code}"
+        for result in results:
+            data = json.loads(result.read_text())
+            assert (data["charge"], data["mult"]) == (0, 1)
+            assert np.isfinite(data["HOMO-LUMO gap"])
+            for symbol in ("O", "N"):
+                index = next(atom.GetIdx() for atom in conformers[0].GetAtoms() if atom.GetSymbol() == symbol)
+                assert data[f"{symbol}_Partial charge"] == pytest.approx(data["Partial charge"][index])
+            xyz = Chem.MolFromXYZBlock(result.with_suffix(".xyz").read_text())
+            assert xyz is not None
+            geometry = Chem.Mol(conformers[0])
+            assert [atom.GetSymbol() for atom in xyz.GetAtoms()] == [atom.GetSymbol() for atom in geometry.GetAtoms()]
+            geometry.RemoveAllConformers()
+            geometry.AddConformer(Chem.Conformer(xyz.GetConformer()))
+            check_geometry_stereo(geometry, query, f"{code}: QDESCP {result.stem}")
+        assert (tmp_path / "QDESCP/boltz" / f"{code}_boltz.json").is_file()
+    assert defined_entries, "The example must exercise an explicitly defined stereocenter"
+    assert any(len(realized) > 1 for realized in racemic_realizations.values()), (
+        "The example must exercise both realized enantiomers of an unspecified stereocenter"
+    )
 
 
 def input_molecule(tmp_path, mapped, state=(1, 2)):

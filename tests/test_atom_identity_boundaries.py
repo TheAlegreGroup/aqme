@@ -327,6 +327,81 @@ def test_conformer_alignment_preserves_charge_multiplicity_energy_and_name(tmp_p
     assert charges == [2] and multiplicities == [3]
 
 
+@pytest.mark.parametrize("metadata_key", ["SMILES_INPUT", "_AQME_ORIGINAL_SMILES"])
+@pytest.mark.parametrize("mapped", [False, True])
+@pytest.mark.parametrize("reordered", [False, True])
+def test_unspecified_input_stereo_allows_both_realized_enantiomers(metadata_key, mapped, reordered):
+    reference = molecule("C[C@H](O)N")
+    opposite = molecule("C[C@@H](O)N")
+    original = Chem.MolFromSmiles("CC(O)N")
+    if mapped:
+        for mol in (reference, opposite, original):
+            for index in range(4):
+                mol.GetAtomWithIdx(index).SetAtomMapNum(7 + 12 * index)
+    reference.SetProp(metadata_key, Chem.MolToSmiles(original))
+    before = Chem.MolToSmiles(reference)
+    if reordered:
+        opposite = Chem.RenumberAtoms(opposite, list(reversed(range(opposite.GetNumAtoms()))))
+    expected_positions = {
+        label: np.array(opposite.GetConformer().GetAtomPosition(index))
+        for label, index in atom_map_to_index(opposite).items()
+    }
+    opposite.SetProp("Real charge", "0")
+    opposite.SetProp("Mult", "1")
+    aligned = align_conformer_atoms(reference, opposite)
+    assert Chem.MolToSmiles(aligned) == Chem.MolToSmiles(opposite)
+    assert atom_map_to_index(aligned) == atom_map_to_index(reference)
+    for label, index in atom_map_to_index(aligned).items():
+        np.testing.assert_array_equal(aligned.GetConformer().GetAtomPosition(index), expected_positions[label])
+    assert aligned.GetProp("Real charge") == "0" and aligned.GetProp("Mult") == "1"
+    assert Chem.MolToSmiles(reference) == before
+
+
+@pytest.mark.parametrize("original", [None, "C[C@H](O)N", "CCCN"])
+def test_declared_sdf_stereo_and_unrelated_metadata_stay_strict(original):
+    reference = molecule("C[C@H](O)N")
+    opposite = molecule("C[C@@H](O)N")
+    if original is not None:
+        reference.SetProp("SMILES_INPUT", original)
+    with pytest.raises(ValueError, match="stereochemistry"):
+        align_conformer_atoms(reference, opposite)
+
+
+def test_partial_input_stereo_only_relaxes_unspecified_centers():
+    reference = molecule("C[C@H](O)[C@H](N)C")
+    reference.SetProp("SMILES_INPUT", "C[C@H](O)C(N)C")
+    unspecified_flip = molecule("C[C@H](O)[C@@H](N)C")
+    aligned = align_conformer_atoms(reference, unspecified_flip)
+    assert Chem.MolToSmiles(aligned) == Chem.MolToSmiles(unspecified_flip)
+    with pytest.raises(ValueError, match="stereochemistry"):
+        align_conformer_atoms(reference, molecule("C[C@@H](O)[C@H](N)C"))
+
+
+@pytest.mark.parametrize("original", ["CC=CC", "C/C=C/C"])
+def test_input_double_bond_stereo_is_preserved_when_declared(original):
+    reference = molecule("C/C=C/C")
+    reference.SetProp("SMILES_INPUT", original)
+    opposite = molecule("C/C=C\\C")
+    if original == "CC=CC":
+        aligned = align_conformer_atoms(reference, opposite)
+        assert Chem.MolToSmiles(aligned) == Chem.MolToSmiles(opposite)
+    else:
+        with pytest.raises(ValueError, match="stereochemistry"):
+            align_conformer_atoms(reference, opposite)
+
+
+def test_unspecified_input_stereo_does_not_relax_connectivity_or_isotopes():
+    reference = molecule("C[C@H](O)N")
+    reference.SetProp("SMILES_INPUT", "CC(O)N")
+    for other in ("C(O)CN", "[13CH3][C@@H](O)N"):
+        with pytest.raises(ValueError, match="connectivity/stereochemistry"):
+            align_conformer_atoms(reference, molecule(other))
+    labeled = molecule("[13CH3][C@H](O)N")
+    labeled.SetProp("SMILES_INPUT", "CC(O)N")
+    with pytest.raises(ValueError, match="connectivity/stereochemistry"):
+        align_conformer_atoms(labeled, reference)
+
+
 def test_xyz_row_mismatch_is_rejected_instead_of_relabeling_coordinates(tmp_path):
     mol = molecule('C(O[H:1])(C)')
     source = write_sdf(tmp_path / 'mol.sdf', [mol])

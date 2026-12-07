@@ -111,16 +111,62 @@ def copy_atom_identity(source, target):
     return refresh_atom_map_metadata(target)
 
 
+def _conformer_alignment_query(reference):
+    """Use input-declared stereo rather than stereo inferred from one conformer.
+
+    SDF readers assign R/S tags from 3D coordinates even when the input SMILES
+    left a center unspecified. Such conformers may realize either enantiomer.
+    Retain strict SDF stereochemistry when no matching input graph is available.
+    """
+    query = Chem.Mol(reference)
+    original_smiles = next((reference.GetProp(key) for key in
+                            ("SMILES_INPUT", "_AQME_ORIGINAL_SMILES")
+                            if reference.HasProp(key) and reference.GetProp(key)), None)
+    if original_smiles is None:
+        return query
+    parser = Chem.SmilesParserParams()
+    parser.removeHs = False
+    original = Chem.MolFromSmiles(original_smiles, parser)
+    if original is None:
+        return query
+    original = Chem.AddHs(original)
+    if (original.GetNumAtoms() != reference.GetNumAtoms()
+            or original.GetNumBonds() != reference.GetNumBonds()):
+        return query
+    reference_maps, original_maps = atom_map_to_index(reference), atom_map_to_index(original)
+    if set(reference_maps) != set(original_maps):
+        return query
+    for structure in (query, original):
+        for atom in structure.GetAtoms():
+            atom.SetAtomMapNum(0)
+    parameters = Chem.SubstructMatchParameters()
+    parameters.useChirality = False
+    parameters.setExtraFinalCheck(
+        lambda target, match: all(match[index] == reference_maps[label]
+                                 for label, index in original_maps.items())
+        and all(atom.GetIsotope() == target.GetAtomWithIdx(match[index]).GetIsotope()
+                for index, atom in enumerate(original.GetAtoms()))
+    )
+    match = query.GetSubstructMatch(original, parameters)
+    if not match:
+        return Chem.Mol(reference)
+    order = [0] * len(match)
+    for original_index, reference_index in enumerate(match):
+        order[reference_index] = original_index
+    return Chem.RenumberAtoms(original, order)
+
+
 def align_conformer_atoms(reference, mol):
     """Align a conformer to the reference graph while respecting every map label.
 
     Unmapped symmetry-equivalent atoms have no user-specified identity; mapped
-    hydrogens, isotopes and stereochemistry constrain the correspondence.
+    hydrogens, isotopes and input-declared stereochemistry constrain the
+    correspondence. Without input SMILES, SDF stereochemistry stays strict.
     """
     reference_maps, maps = atom_map_to_index(reference), atom_map_to_index(mol)
     if set(reference_maps) != set(maps) or reference.GetNumAtoms() != mol.GetNumAtoms():
         raise ValueError("Conformer atom counts/map labels differ from the reference molecule")
-    query = Chem.Mol(reference)
+    query = _conformer_alignment_query(reference)
     target = Chem.Mol(mol)
     for structure in (query, target):
         for atom in structure.GetAtoms():
@@ -129,6 +175,8 @@ def align_conformer_atoms(reference, mol):
     parameters.useChirality = True
     parameters.setExtraFinalCheck(
         lambda target_mol, match: all(match[index] == maps[label] for label, index in reference_maps.items())
+        and all(atom.GetIsotope() == target_mol.GetAtomWithIdx(match[index]).GetIsotope()
+                for index, atom in enumerate(query.GetAtoms()))
     )
     match = target.GetSubstructMatch(query, parameters)
     if match:

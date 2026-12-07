@@ -54,6 +54,27 @@ J_TO_AU = 4.184 * 627.509541 * 1000.0  # Joules to atomic units conversion
 TEMPERATURE = 298.15  # Default temperature in Kelvin
 HARTREE_TO_EV = 27.2114  # Hartree to eV conversion
 
+# Use the same queries for automatic discovery, validation and extraction.
+# Display labels such as O-H are not necessarily valid SMARTS themselves.
+AUTO_FUNCTIONAL_GROUPS = {
+    'O=C[H]': '[CX3H1](=O)',
+    'O=COC': '[CX3](=O)O[#6]',
+    'O=C[O-]': '[CX3](=O)[O-]',
+    'O=C(N)': 'C(=O)[NX3;H2,H1,H0;!$(NC=O)]',
+    'O=CO[H]': 'C(=O)[OX2H1]',
+    'C#N': '[CX2]#[NX1]',
+    'C=C': 'C=C',
+    'C#C': 'C#C',
+    'N=O': '[NX2]=[OX1]',
+    'N=N': '[NX2]=[NX2]',
+    'N#N': '[NX2]#[NX1]',
+    'S=O': '[#16X3]=O',
+    'O=S=O': 'S(=O)(=O)',
+    'O-H': '[OX2H]',
+    'N-H': '[NX3;H1,H2]',
+    'S-H': '[SX2H]',
+}
+
 def convert_ndarrays(data: Dict[str, Any]) -> None:
     """
     Recursively convert numpy arrays to lists for JSON serialization.
@@ -1926,25 +1947,11 @@ def auto_pattern(
 
     n_mols = len(mol_list)
 
-    # Predefined functional groups (name -> SMARTS)
-    func_groups = {
-        'O=C[H]': '[CX3H1](=O)',
-        'O=COC':  '[CX3](=O)O[#6]',
-        'O=C[O-]': '[CX3](=O)[O-]',
-        'O=C(N)': 'C(=O)[NX3;H2,H1,H0;!$(NC=O)]',
-        'O=CO[H]': 'C(=O)[OX2H1]',
-        'C#N': '[CX2]#[NX1]',
-        'C=C': 'C=C',
-        'C#C': 'C#C',
-        'N=O': '[NX2]=[OX1]',
-        'N=N': '[NX2]=[NX2]',
-        'N#N': '[NX2]#[NX1]',
-        'S=O': '[#16X3]=O',
-        'O=S=O': 'S(=O)(=O)',
-        'O-H': '[OX2H]',
-        'N-H': '[NX3H]',
-        'S-H': '[SX2H]'
-    }
+    unique_atoms_per_mol = []
+    for mol in mol_list:
+        symbols = [atom.GetSymbol() for atom in mol.GetAtoms() if atom.GetAtomicNum() > 1]
+        unique_atoms_per_mol.append({symbol for symbol in symbols if symbols.count(symbol) == 1})
+    common_unique_atoms = set.intersection(*unique_atoms_per_mol)
 
     # Index sets per molecule to track already-assigned atom indices
     idx_added_per_mol: List[set] = [set() for _ in range(n_mols)]
@@ -1952,7 +1959,7 @@ def auto_pattern(
     # --- Step 0: Validate existing SMARTS and collect their atom indices per molecule ---
     validated_targets: List[str] = []
     for target in smarts_targets:
-        smarts = func_groups.get(target, target)
+        smarts = AUTO_FUNCTIONAL_GROUPS.get(target, target)
         pattern = Chem.MolFromSmarts(smarts)
         if pattern is None:
             continue
@@ -1981,7 +1988,7 @@ def auto_pattern(
     smarts_targets = validated_targets.copy()
 
     # --- Step 1: Detect predefined functional groups (only if exactly once per mol) ---
-    for group_name, smarts in func_groups.items():
+    for group_name, smarts in AUTO_FUNCTIONAL_GROUPS.items():
         if group_name in smarts_targets:
             continue  # already validated/present
 
@@ -2001,24 +2008,21 @@ def auto_pattern(
         if not appear_once_in_all:
             continue
 
+        # A unique hydroxyl O, amine N or thiol S gets its ordinary atomic
+        # target below. Keep group-specific targets when the element is not
+        # unique (for example, an alcohol O alongside an ether O).
+        if all(len(matches[0]) == 1 and
+               mol.GetAtomWithIdx(matches[0][0]).GetSymbol() in common_unique_atoms
+               for mol, matches in zip(mol_list, all_matches_per_mol)):
+            continue
+
         smarts_targets.append(group_name)
         for i, matches in enumerate(all_matches_per_mol):
             for match in matches:
                 for idx in match:
                     idx_added_per_mol[i].add(idx)
 
-    # --- Step 2: Add individual unique atoms (atoms appearing exactly once in each mol) ---
-    unique_atoms_per_mol = []
-    for mol in mol_list:
-        symbols = [atom.GetSymbol() for atom in mol.GetAtoms()]
-        single_occurrence = {sym for sym in set(symbols) if symbols.count(sym) == 1}
-        unique_atoms_per_mol.append(single_occurrence)
-
-    if unique_atoms_per_mol:
-        common_unique_atoms = set.intersection(*unique_atoms_per_mol)
-    else:
-        common_unique_atoms = set()
-
+    # --- Step 2: Add individual unique heavy atoms ---
     for atom_symbol in sorted(common_unique_atoms):
         if atom_symbol in smarts_targets:
             continue
@@ -2178,7 +2182,20 @@ def get_atom_matches(
 
     else: 
         try:
-            matches = mol.GetSubstructMatches(Chem.MolFromSmarts(pattern))
+            # Explicit, valid SMARTS retain the user's query (which may
+            # intentionally include H). Resolve automatically generated labels
+            # through the same definitions used during discovery.
+            explicit = pattern in getattr(self.args, "qdescp_atoms", [])
+            smarts = pattern if explicit else AUTO_FUNCTIONAL_GROUPS.get(pattern, pattern)
+            if not explicit and pattern in periodic_table():
+                # Automatic element targets include aromatic atoms as well.
+                number = Chem.GetPeriodicTable().GetAtomicNumber(pattern)
+                smarts = f"[#{number}]"
+            query = Chem.MolFromSmarts(smarts)
+            if query is None and pattern in AUTO_FUNCTIONAL_GROUPS:
+                query = Chem.MolFromSmarts(AUTO_FUNCTIONAL_GROUPS[pattern])
+            if query is not None:
+                matches = mol.GetSubstructMatches(query)
         except:
             pass
         if len(matches) == 0:

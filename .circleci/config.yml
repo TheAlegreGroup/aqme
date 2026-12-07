@@ -74,7 +74,7 @@ jobs:
             export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
             export AQME_REQUIRE_TBLITE_PARITY=1
             python -c "import importlib.util; assert importlib.util.find_spec('famex') is None"
-            python scripts/run_tests.py --artifacts /tmp/aqme-independent-artifacts tests/test_tblite_independent.py -v
+            python scripts/run_tests.py --artifacts /tmp/aqme-independent-artifacts tests/test_tblite_independent.py tests/test_qdescp_geometry_handoff.py -v
           fi
 
           # Optional ML backends and the pinned pre-migration parity reference.

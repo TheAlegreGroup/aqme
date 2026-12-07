@@ -131,7 +131,15 @@ Reproducibility
 TBLITE refinement is checked in CI before installing FAMEX or ML dependencies.
 ``tests/test_tblite_independent.py`` exercises native CMIN, QDESCP, frequencies,
 transition-state refinement, CLI calls and process workers while forbidding
-FAMEX imports. Its methane regression starts from real CSEARCH SDFs with the
+FAMEX imports. It also runs the shipped ``aminoalcohols.csv`` example, including
+racemic and stereo-defined molecules, through the default QDESCP CLI. Every
+row and retained conformer must produce descriptors. Stereochemistry is checked
+from the actual coordinates through CSEARCH, CMIN and the QDESCP XYZ outputs.
+Stereo alignment tests allow both realized enantiomers when input SMILES leave
+a center unspecified, while preserving declared stereo,
+atom maps, isotopes and connectivity. CI mutation probes check both sides of
+this distinction and validate that their source patterns remain applicable.
+Its methane regression starts from real CSEARCH SDFs with the
 same coordinates and verifies distinct C-H bond lengths for the neutral
 singlet, dication singlet and neutral triplet. Both CMIN and QDESCP are checked
 against independent ASE/TBLITE optimizations, using SDF states, user overrides,
@@ -148,6 +156,24 @@ Nonstandard spin states are checked against ASE/TBLITE with the requested
 multiplicity: FAMEX 0.5.0 silently omitted that calculator parameter, so those
 geometries and energies intentionally change to use the correct spin state.
 ``AQME_REQUIRE_TBLITE_PARITY=1`` makes a missing parity reference fail CI.
+
+``tests/test_qdescp_geometry_handoff.py`` captures actual MORFEUS xTB execution
+calls while running real CSEARCH, TBLITE refinement and descriptor calculations.
+It compares every coordinate and atom row against the saved CMIN geometry with
+``geom_opt=True`` or the unchanged CSEARCH geometry with ``geom_opt=False``.
+The checks cover two conformers, mapped hydrogens, reordered atoms, frozen
+positions and distance/angle/dihedral constraints, including combined constraints.
+PTB, GFN2, solvated and triplet calls must all consume the same authoritative
+geometry. Per-conformer descriptor SDF maps and JSON atomic values are checked
+against that row order. These tests run in CI before FAMEX is installed.
+
+Automatic atom-target regressions verify that unique heavy atoms such as
+hydroxyl O, amine N and thiol S survive discovery, validation and descriptor
+extraction. When an element occurs more than once, functional-group targets
+identify the appropriate heavy atom. Named groups use consistent SMARTS across
+these stages, automatic element targets include aromatic atoms, and explicit
+user SMARTS keep their original meaning. The aminoalcohol CLI test also requires
+finite O and N atomic descriptors in all CSV levels and conformer JSON files.
 
 The release version is maintained in ``aqme/_version.py``. Packaging, log
 headers, citations, documentation, and ``aqme.__version__`` read that value.
