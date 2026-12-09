@@ -4,6 +4,7 @@
 
 from __future__ import print_function, absolute_import
 import os
+from aqme.atom_indices import write_mapped_sdf
 import glob
 import numpy as np
 from rdkit.Chem import AllChem as Chem
@@ -16,6 +17,20 @@ import shutil
 from aqme.utils import read_file, run_command, mol_from_sdf_or_mol_or_mol2,set_destination,load_sdf
 from aqme.filter import geom_filter,cluster_conformers
 from rdkit.Chem import rdMolTransforms
+
+
+def _log_crest_failure(log, output_file, error):
+    """Expose the native failure instead of replacing it with generic advice."""
+    status = getattr(error, 'returncode', None)
+    log.write(f"\nx  CREST command failed{f' with exit code {status}' if status is not None else ''}. Output: {output_file}")
+    try:
+        with Path(output_file).open('rb') as handle:
+            handle.seek(max(0, Path(output_file).stat().st_size - 8192))
+            tail = handle.read().decode('utf-8', errors='replace').splitlines()[-25:]
+        if tail:
+            log.write('\n'.join(tail))
+    except OSError:
+        log.write(str(error))
 
 
 def atompairs(mol, atom1, atom2, constraints):
@@ -34,7 +49,8 @@ def atompairs(mol, atom1, atom2, constraints):
 
     Returns:
         list: List of [atom1_idx, atom2_idx, distance] for matching pairs.
-            Indices are 1-based, distances in Angstroms.
+            Indices are 0-based, distances in Angstroms. create_xcontrol converts
+            to the external programs' 1-based numbering when writing the file.
 
     Note:
         Special values for atom types:
@@ -42,7 +58,7 @@ def atompairs(mol, atom1, atom2, constraints):
         - "H": Matches only hydrogen
         Otherwise matches exact element symbols
     """
-    # Extract atom index pairs from constraints (convert to 1-based)
+    # All internal constraints use RDKit's zero-based atom indices.
     active_pairs = []
     for constraint in constraints:
         idx1, idx2 = map(int, constraint[:2])
@@ -51,34 +67,33 @@ def atompairs(mol, atom1, atom2, constraints):
     # Find non-constrained bonds matching element types
     pairs = []
     for bond in mol.GetBonds():
-        # Get 0-based indices and convert to 1-based
-        idx1 = bond.GetBeginAtomIdx() + 1
-        idx2 = bond.GetEndAtomIdx() + 1
+        idx1 = bond.GetBeginAtomIdx()
+        idx2 = bond.GetEndAtomIdx()
         
         # Skip if bond is already constrained
         if [idx1, idx2] in active_pairs or [idx2, idx1] in active_pairs:
             continue
         
         # Get atoms and their symbols
-        atom1_obj = mol.GetAtomWithIdx(idx1 - 1)
-        atom2_obj = mol.GetAtomWithIdx(idx2 - 1)
+        atom1_obj = mol.GetAtomWithIdx(idx1)
+        atom2_obj = mol.GetAtomWithIdx(idx2)
         sym1 = atom1_obj.GetSymbol()
         sym2 = atom2_obj.GetSymbol()
         
         # Calculate bond distance (using 0-based indices)
         dist = round(rdMolTransforms.GetBondLength(
-            mol.GetConformer(), idx1 - 1, idx2 - 1), 3)
+            mol.GetConformer(), idx1, idx2), 3)
 
         # Check atom type matches
         if atom1 == "X" and atom2 == "X":  # Any pair of atoms
-            pairs.append([float(idx1), float(idx2), dist])
+            pairs.append([idx1, idx2, dist])
         elif atom1 == "X" and atom2 == "H":  # Any atom with hydrogen
             if "H" in (sym1, sym2):
-                pairs.append([float(idx1), float(idx2), dist])
+                pairs.append([idx1, idx2, dist])
         else:  # Specific atom types
             if (sym1 == atom1 and sym2 == atom2) or \
                (sym1 == atom2 and sym2 == atom1):
-                pairs.append([float(idx1), float(idx2), dist])
+                pairs.append([idx1, idx2, dist])
     
     return pairs
 
@@ -93,7 +108,7 @@ def get_constraint(mol, constraints):
     Args:
         mol (rdkit.Chem.rdchem.Mol): Molecule to analyze
         constraints (list): List of user-defined constraints, each containing
-            at least [atom1_idx, atom2_idx, value] (indices are 1-based)
+            at least [atom1_idx, atom2_idx, value] (indices are 0-based)
     
     Returns:
         list: Combined list of all constraints (user-defined + bond distances),
@@ -122,11 +137,11 @@ def xyzall_2_xyz(xyzin, name):
     
     Note:
         Requires OpenBabel (obabel) to be installed and accessible in PATH.
-        Silently ignores any errors from OpenBabel execution.
+        Raises CalledProcessError if OpenBabel fails.
     """
     # Convert multi-XYZ to separate files using OpenBabel
     command = ["obabel", xyzin, "-oxyz", f"-O{name}_conf_.xyz", "-m"]
-    subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
 
 
 def xtb_opt_main(
@@ -243,7 +258,7 @@ def xtb_opt_main(
         """Rename XTB output file, trying both xtbopt.xyz and xtblast.xyz."""
         try:
             os.rename(f"{dat_dir}/xtbopt.xyz", output_file)
-        except FileNotFoundError:
+        except (OSError, subprocess.CalledProcessError):
             os.rename(f"{dat_dir}/xtblast.xyz", output_file)
     
     def _cleanup_intermediate_files(keep_patterns=None):
@@ -287,7 +302,7 @@ def xtb_opt_main(
     
     if complex_ts:
         # First XTB optimization with all bonds frozen
-        all_fix = get_constraint(mol, constraints_dist)
+        all_fix = get_constraint(mol, constraints_dist or [])
         
         create_xcontrol(
             self.args,
@@ -348,7 +363,7 @@ def xtb_opt_main(
             run_command(command, f"{xtb_out1}_xtb1.out")
             _rename_xtb_output(dat_dir, xyzoutxtb1)
             
-        except FileNotFoundError:
+        except (OSError, subprocess.CalledProcessError):
             # Handle parallelization issues with metal complexes
             self.args.log.write(
                 "\nx  There was an error during the xTB pre-optimization. This error might be "
@@ -361,27 +376,12 @@ def xtb_opt_main(
             try:
                 xtb_out1 = f'{os.path.dirname(Path(xyzin))}/{os.path.basename(Path(xyzin)).split(".xyz")[0]}'
                 
-                # Build shell command for single processor
-                if self.args.xtb_keywords is None:
-                    comm_xtb = (
-                        f"export OMP_STACKSIZE={self.args.stacksize} && "
-                        f"export OMP_NUM_THREADS={self.args.nprocs},1 && "
-                        f"xtb {xyzin} --opt -c {charge} --uhf {int(mult) - 1} -P 1 >> {xtb_out1}_xtb1.out"
-                    )
-                else:
-                    comm_xtb = (
-                        f"export OMP_STACKSIZE={self.args.stacksize} && "
-                        f"export OMP_NUM_THREADS={self.args.nprocs},1 && "
-                        f"xtb {xyzin} --opt -c {charge} --uhf {int(mult) - 1} {self.args.xtb_keywords} "
-                        f"-P 1 >> {xtb_out1}_xtb1.out"
-                    )
-                    if " --ohess " in comm_xtb:
-                        comm_xtb = comm_xtb.replace("--opt", "")
-                
-                subprocess.call(comm_xtb, shell=False)
+                command = _build_xtb_command(xyzin, charge, mult, 1, self.args.xtb_keywords)
+                retry_env = dict(os.environ, OMP_STACKSIZE=str(self.args.stacksize), OMP_NUM_THREADS="1")
+                run_command(command, f"{xtb_out1}_xtb1.out", env=retry_env)
                 _rename_xtb_output(dat_dir, xyzoutxtb1)
                 
-            except FileNotFoundError:
+            except (OSError, subprocess.CalledProcessError):
                 if self.args.program.lower() == "crest":
                     self.args.log.write(
                         "\nx  There was another error during the xTB pre-optimization that could not be "
@@ -419,18 +419,20 @@ def xtb_opt_main(
     
     def _run_crest_with_fallbacks(self, command, dat_dir, name_no_path, constrained_opt, const_command=None):
         """Run CREST with multiple fallback strategies."""
+        output_file = str(Path(dat_dir) / f"{name_no_path}.out")
         try:
-            run_command(command, f"/{dat_dir}/{name_no_path}.out")
+            run_command(command, output_file)
             natoms = open("crest_best.xyz").readlines()[0].strip()
             return natoms, True
-        except FileNotFoundError:
+        except (OSError, subprocess.CalledProcessError) as exc:
+            _log_crest_failure(self.args.log, output_file, exc)
             self.args.log.write(
                 "\nx  CREST optimization failed! This might be caused by different reasons:\n"
                 "   1) In metal complexes: using metal complexes without specifying any kind of template "
                 "in the complex_type option (i.e. squareplanar).\n"
                 "   2) In TSs: include the \"--noreftopo\" option in CREST with the crest_keywords option "
                 "(i.e. crest_keywords=\"--noreftopo\").\n"
-                "   3) In big systems: increase stacksize with the stacksize option (i.e. stacksize=\"4GB\")."
+                "   3) In big systems: increase stacksize with the stacksize option (i.e. stacksize=\"4G\")."
             )
             
             # Try with --noreftopo if constraints are present
@@ -441,10 +443,11 @@ def xtb_opt_main(
                         "WARNING! Check that your geometry doesn't isomerize!\n"
                     )
                     const_command.append('--noreftopo')
-                    run_command(const_command, f"/{dat_dir}/{name_no_path}.out")
+                    run_command(const_command, output_file)
                     natoms = open("crest_best.xyz").readlines()[0].strip()
                     return natoms, True
-                except FileNotFoundError:
+                except (OSError, subprocess.CalledProcessError) as exc:
+                    _log_crest_failure(self.args.log, output_file, exc)
                     self.args.log.write(
                         "\nx  CREST optimization failed again even with --noreftopo! "
                         "Contact the administrators to check this issue in more detail.\n"
@@ -452,14 +455,15 @@ def xtb_opt_main(
             
             # Try with increased stacksize
             try:
-                self.args.log.write("\no  Trying the CREST calculations with stacksize=\"4GB\".")
-                os.environ["OMP_STACKSIZE"] = '4GB'
-                run_command(command, f"/{dat_dir}/{name_no_path}.out")
+                self.args.log.write("\no  Trying the CREST calculations with stacksize=\"4G\".")
+                retry_env = dict(os.environ, OMP_STACKSIZE='4G')
+                run_command(command, output_file, env=retry_env)
                 natoms = open("crest_best.xyz").readlines()[0].strip()
                 return natoms, True
-            except FileNotFoundError:
+            except (OSError, subprocess.CalledProcessError) as exc:
+                _log_crest_failure(self.args.log, output_file, exc)
                 self.args.log.write(
-                    "\nx  CREST optimization failed again even with stacksize=\"4GB\"! "
+                    "\nx  CREST optimization failed again even with stacksize=\"4G\"! "
                     "Contact the administrators to check this issue in more detail.\n"
                 )
                 return None, False
@@ -534,7 +538,7 @@ def xtb_opt_main(
             if opt_valid:
                 if not _copy_final_crest_output(dat_dir, xyzoutall):
                     raise FileNotFoundError
-        except FileNotFoundError:
+        except (OSError, subprocess.CalledProcessError):
             self.args.log.write(
                 "\nx  CREST conformer sampling failed! Please, try other options "
                 "(i.e. include constrains, change the crest_keywords option, etc.)"
@@ -546,7 +550,7 @@ def xtb_opt_main(
         for xyz_file in xyz_files:
             name_conf = os.path.basename(Path(xyz_file)).split(".xyz")[0]
             command = ["obabel", "-ixyz", xyz_file, "-osdf", f"-O{name_conf}.sdf"]
-            subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
     
     def _sort_sdf_files_by_number(sdf_files):
         """Sort SDF files numerically (handles 1, 2, ..., 10 correctly)."""
@@ -568,6 +572,9 @@ def xtb_opt_main(
             mol_supplier = load_sdf(file)
         
         mol_rd = rdkit.Chem.RWMol(mol_supplier[0])
+        if mol is not None:
+            from aqme.atom_indices import copy_atom_identity
+            mol_rd = copy_atom_identity(mol, mol_rd)
         file_nopath = os.path.basename(Path(file)).split(".sdf")[0]
         
         if self.args.program.lower() == "xtb":
@@ -576,6 +583,7 @@ def xtb_opt_main(
                 energy_Eh = float(F.readlines()[1].split()[1])
             energy_kcal = energy_Eh * 627.5
             mol_rd.SetProp("_Name", name_init)
+            del mol_supplier
             os.remove(file)
             return mol_rd, energy_kcal
             
@@ -600,9 +608,10 @@ def xtb_opt_main(
             passing_geom = geom_filter(self, mol_ensemb, mol_rd, geom)
             
             if passing_geom and sdwriter:
-                sdwriter.write(mol_rd)
+                write_mapped_sdf(sdwriter, mol_rd)
             
             # Clean up files
+            del mol_supplier
             os.remove(file)
             os.remove(f'{file_nopath}.xyz')
             
@@ -620,7 +629,7 @@ def xtb_opt_main(
         # Write sorted molecules
         sdwriter = Chem.SDWriter(csearch_file)
         for mol in suppl:
-            sdwriter.write(mol)
+            write_mapped_sdf(sdwriter, mol)
         sdwriter.close()
         
         # Apply clustering if needed
@@ -694,7 +703,7 @@ def xtb_opt_main(
     
     # Return results based on method
     if method_opt == 'crest':
-        return 1
+        return 1 if opt_valid else -1
     else:  # xtb
         return mol_rd, energy_kcal, opt_valid
 
@@ -732,32 +741,52 @@ def create_xcontrol(
         Uses ranges in atom lists to handle large systems efficiently.
     """
     
+    from aqme.atom_indices import integer_index
+    constraints_atoms = [integer_index(a[0] if isinstance(a, (list, tuple, np.ndarray)) else a)
+                         for a in constraints_atoms]
+    normalized = []
+    for values, count in zip((constraints_dist, constraints_angle, constraints_dihedral), (2, 3, 4)):
+        entries = []
+        for value in values:
+            if len(value) != count + 1:
+                raise ValueError("Invalid geometric constraint length")
+            indices = [integer_index(i) for i in value[:count]]
+            if len(set(indices)) != count or not np.isfinite(float(value[count])):
+                raise ValueError("Constraint atoms must be distinct and targets finite")
+            entries.append(indices + [float(value[count])])
+        normalized.append(entries)
+    constraints_dist, constraints_angle, constraints_dihedral = normalized
+
     def _collect_unique_atoms(constraints_atoms, constraints_dist, constraints_angle, constraints_dihedral):
         """Collect all unique atom indices from all constraint types."""
         unique_atoms = []
         
         # Add atoms from atom constraints
         for atom in constraints_atoms:
-            if atom not in unique_atoms:
-                unique_atoms.append(int(atom))
+            val = int(atom) + 1 
+            if val not in unique_atoms:
+                unique_atoms.append(val)
         
         # Add atoms from distance constraints (first 2 elements)
         for constraint in constraints_dist:
             for atom_idx in constraint[:2]:
-                if atom_idx not in unique_atoms:
-                    unique_atoms.append(int(atom_idx))
+                val = int(atom_idx) + 1 
+                if val not in unique_atoms:
+                    unique_atoms.append(val)
         
         # Add atoms from angle constraints (first 3 elements)
         for constraint in constraints_angle:
             for atom_idx in constraint[:3]:
-                if atom_idx not in unique_atoms:
-                    unique_atoms.append(int(atom_idx))
+                val = int(atom_idx) + 1 
+                if val not in unique_atoms:
+                    unique_atoms.append(val)
         
         # Add atoms from dihedral constraints (first 4 elements)
         for constraint in constraints_dihedral:
             for atom_idx in constraint[:4]:
-                if atom_idx not in unique_atoms:
-                    unique_atoms.append(int(atom_idx))
+                val = int(atom_idx) + 1 
+                if val not in unique_atoms:
+                    unique_atoms.append(val)
         
         return unique_atoms
     
@@ -768,7 +797,7 @@ def create_xcontrol(
         # Add fixed atoms
         if constraints_atoms:
             content += "atoms: "
-            content += ",".join(str(atom_idx) for atom_idx in constraints_atoms)
+            content += ",".join(str(int(atom_idx) + 1) for atom_idx in constraints_atoms)  
             content += "\n"
         
         # Add geometric constraints (distances, angles, dihedrals)
@@ -783,7 +812,7 @@ def create_xcontrol(
                 for constraint in constraint_list:
                     content += f"{constraint_name}: "
                     # Join atom indices
-                    content += ",".join(str(int(val)) for val in constraint[:n_indices])
+                    content += ",".join(str(int(val) + 1) for val in constraint[:n_indices])
                     # Add constraint value
                     content += f",{constraint[n_indices]}\n"
         
@@ -842,8 +871,7 @@ def create_xcontrol(
     subprocess.run(
         ["crest", xyzin, "--constrain", "1"],
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+        stderr=subprocess.DEVNULL, check=True)
     
     # Build constraint section
     xcontrol_content = _build_constraint_section(
@@ -912,163 +940,34 @@ def nci_ts_mol(
         - Preserves constraints when atom mapping is present in SMILES
     """
     
-    def _convert_constraints_to_array(constraints):
-        """Convert constraint list to numpy array of floats."""
-        if constraints is not None and constraints != []:
-            return np.array([[float(y) for y in x] for x in constraints])
-        return constraints
-    
-    def _create_3d_fragments(smiles_list, with_hydrogens=False):
-        """Generate 3D structures from SMILES strings."""
-        fragments = []
-        for smiles in smiles_list:
-            mol = Chem.MolFromSmiles(smiles)
-            if with_hydrogens:
-                mol = Chem.AddHs(mol)
-            Chem.EmbedMultipleConfs(mol, numConfs=1, randomSeed=seed)
-            fragments.append(mol)
-        return fragments
-    
-    def _combine_fragments(fragments, spacing=5.0):
-        """Combine molecular fragments with spatial offsets."""
-        if not fragments:
-            return None
-            
-        combined = fragments[0]
-        coord = [0.0, 0.0, spacing]
-        
-        for fragment in fragments[1:]:
-            offset = Geometry.Point3D(coord[0], coord[1], coord[2])
-            combined = Chem.CombineMols(combined, fragment, offset)
-            coord[1] += spacing
-            Chem.SanitizeMol(combined)
-            
-        return combined
-    
-    def _perform_constrained_embed(mol, template, seed, log):
-        """Try constrained embedding with fallback options."""
-        try:
-            return Chem.ConstrainedEmbed(mol, template, randomseed=seed)
-        except ValueError:
-            # Try again with hydrogens removed from template
-            template_no_h = Chem.RemoveHs(template)
-            try:
-                return Chem.ConstrainedEmbed(mol, template_no_h, randomseed=seed)
-            except ValueError:
-                log.write("\nx  Constrained optimization failed due to an embedding problem with RDKit that could not be fixed!")
-                return mol
+    from aqme.atom_indices import atom_map_to_index, refresh_atom_map_metadata
+    from aqme.csearch.utils import _translate_constraint_indices
 
-    def _update_hydrogen_atom_mapping(mol):
-        """Assign atom mapping numbers to hydrogens."""
-        atom_map_nums = [atom.GetAtomMapNum() for atom in mol.GetAtoms()]
-        max_map = max(atom_map_nums)
-        
-        for atom in mol.GetAtoms():
-            if atom.GetSymbol() == "H":
-                max_map += 1
-                atom.SetAtomMapNum(int(max_map))
-
-    def _check_smiles_mapping(smiles_list):
-        """Check if all SMILES have atom mapping."""
-        return all(':' in s and '[' in s for s in smiles_list)
-                
-    def _adapt_atom_constraints(mol, atom_constraints):
-        """Map atom constraints from SMILES atom mapping to molecule indices."""
-        if atom_constraints is None or not atom_constraints:
-            return []
-            
-        adapted = []
-        for atom in mol.GetAtoms():
-            atom_map_num = atom.GetAtomMapNum()
-            for constraint_value in atom_constraints:
-                if constraint_value == atom_map_num:
-                    adapted.append(float(atom.GetIdx()) + 1)
-        
-        return np.array(adapted) if adapted else []
-
-    def _adapt_geometric_constraints(mol, geometric_constraints, n_atoms):
-        """Map geometric constraints from SMILES atom mapping to molecule indices."""
-        if geometric_constraints is None or len(geometric_constraints) == 0:
-            return []
-            
-        adapted = []
-        for constraint in geometric_constraints:
-            new_constraint = []
-            # Map the first n_atoms indices
-            for atom_map_num in constraint[:n_atoms]:
-                for atom in mol.GetAtoms():
-                    if atom_map_num == atom.GetAtomMapNum():
-                        new_constraint.append(float(atom.GetIdx()) + 1)
-                        break
-            # Add the constraint value (distance, angle, or dihedral)
-            new_constraint.append(constraint[n_atoms])
-            adapted.append(new_constraint)
-        
-        return np.array(adapted) if adapted else []
-    
-    # Convert all constraints to numpy arrays
-    using_const = None
-    if constraints_atoms is not None and constraints_atoms != []:
-        using_const = constraints_atoms
-        constraints_atoms = _convert_constraints_to_array(constraints_atoms)
-    if constraints_dist is not None and constraints_dist != []:
-        using_const = constraints_dist
-        constraints_dist = _convert_constraints_to_array(constraints_dist)
-    if constraints_angle is not None and constraints_angle != []:
-        using_const = constraints_angle
-        constraints_angle = _convert_constraints_to_array(constraints_angle)
-    if constraints_dihedral is not None and constraints_dihedral != []:
-        using_const = constraints_dihedral
-        constraints_dihedral = _convert_constraints_to_array(constraints_dihedral)
-    
-    # Generate 3D structures for fragments (both with and without H)
-    molsH = _create_3d_fragments(smi, with_hydrogens=True)
-    mols = _create_3d_fragments(smi, with_hydrogens=False)
-    
-    # Combine fragments into single molecules
-    molH = _combine_fragments(molsH)
-    mol = _combine_fragments(mols)
-    mol = Chem.AddHs(mol)
-    
-    # Perform constrained embedding
-    mol = _perform_constrained_embed(mol, molH, seed, log)
-    
-    # Update atom mapping for hydrogens
-    _update_hydrogen_atom_mapping(mol)
-    
-    # Adapt constraints based on atom mapping
-    adapted_atoms = []
-    adapted_dist = []
-    adapted_angle = []
-    adapted_dihedral = []
-    
-    if using_const is not None and using_const != []:
-        # Check if SMILES have proper atom mapping
-        if not _check_smiles_mapping(smi):
-            log.write(f"\nx  Constraints were specified {using_const} but atoms might not be mapped in the SMILES input!")
-            # Return original constraints without adaptation
-            adapted_atoms = constraints_atoms
-            adapted_dist = constraints_dist
-            adapted_angle = constraints_angle
-            adapted_dihedral = constraints_dihedral
-        else:
-            # Adapt constraints using atom mapping
-            if constraints_atoms is not None:
-                adapted_atoms = _adapt_atom_constraints(mol, constraints_atoms)
-            
-            if constraints_dist is not None:
-                adapted_dist = _adapt_geometric_constraints(mol, constraints_dist, 2)
-            
-            if constraints_angle is not None:
-                adapted_angle = _adapt_geometric_constraints(mol, constraints_angle, 3)
-            
-            if constraints_dihedral is not None:
-                adapted_dihedral = _adapt_geometric_constraints(mol, constraints_dihedral, 4)
-    
-    return (
-        mol,
-        adapted_atoms,
-        adapted_dist,
-        adapted_angle,
-        adapted_dihedral,
-    )
+    # Retain explicit hydrogens, their labels, and one consistent atom order
+    # throughout embedding. Combining heavy atoms and adding H again would
+    # destroy user labels on H atoms.
+    params = Chem.SmilesParserParams()
+    params.removeHs = False
+    fragments = []
+    for smiles in smi:
+        fragment = Chem.MolFromSmiles(smiles, params)
+        if fragment is None:
+            raise ValueError(f"Invalid aggregate SMILES: {smiles}")
+        fragment = Chem.AddHs(fragment)
+        if Chem.EmbedMolecule(fragment, randomSeed=seed) != 0:
+            raise ValueError(f"Could not embed aggregate fragment: {smiles}")
+        fragments.append(fragment)
+    mol = fragments[0]
+    for index, fragment in enumerate(fragments[1:], start=1):
+        mol = Chem.CombineMols(mol, fragment, Geometry.Point3D(0.0, 5.0 * index, 5.0))
+    Chem.SanitizeMol(mol)
+    mapping = atom_map_to_index(mol)
+    values = []
+    for constraints, count in zip(
+        (constraints_atoms, constraints_dist, constraints_angle, constraints_dihedral), (1, 2, 3, 4)
+    ):
+        constraints = [] if constraints is None else list(constraints)
+        translated = _translate_constraint_indices(constraints, mapping, count, log=log)
+        values.append([entry[0] for entry in translated] if count == 1 else translated)
+    refresh_atom_map_metadata(mol)
+    return (mol, *values)

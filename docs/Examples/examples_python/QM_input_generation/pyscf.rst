@@ -1,8 +1,13 @@
 Using AQME to set up a PySCF calculation
 ========================================
 
-Although support for PySCF is not yet included here we provide an example on how
-to use the tools in AQME to run a PySCF job from json files. 
+QPREP generates Gaussian and ORCA input files. This example instead uses AQME's
+geometry-reading utility in a standalone PySCF script, starting from the flat
+cclib JSON files written by QCORR.
+
+Install PySCF and the `DeepMind DM21 interface <https://github.com/google-deepmind/deepmind-research/tree/master/density_functional_approximation_dm21>`__
+in an environment supported by those projects before running this example.
+They are separate from AQME's standard dependencies.
 
 .. code:: python
 
@@ -14,6 +19,9 @@ to use the tools in AQME to run a PySCF job from json files.
     from aqme.utils import cclib_atoms_coords
     import json
     import glob
+    from pathlib import Path
+    from pyscf import gto, dft
+    import density_functional_approximation_dm21 as dm21
     
     # read json files
     initial_dir = os.getcwd()
@@ -26,7 +34,7 @@ to use the tools in AQME to run a PySCF job from json files.
         with open(file) as json_file:
             cclib_data = json.load(json_file)
     
-        atom_types,cartesians = cclib_atoms_coords(cclib_data)
+        atom_types,cartesians = cclib_atoms_coords(cclib_data, -1)
     
         coord_input = ''
         for i,atom in enumerate(atom_types):
@@ -42,24 +50,31 @@ to use the tools in AQME to run a PySCF job from json files.
                     if i != len(atom_types)-1:
                         coord_input += ';'
         
-        charge = cclib_data['properties']['charge']
-        mult = cclib_data['properties']['multiplicity']
+        charge = cclib_data['charge']
+        mult = cclib_data['mult']
         spin = mult-1
         basis = 'ccpvdz'
     
         # creates mol object for the calculations
-        mol = gto.M(atom=coord_input, basis=basis, charge=charge, spin=spin)
+        mol = gto.Mole()
+        mol.atom = coord_input
+        mol.basis = basis
+        mol.charge = charge
+        mol.spin = spin
         mol.output = f'./{file.split(".")[0]}.log'
         mol.verbose = 3
         mol.build()
     
         # runs the PySCF calculation
         if spin == 0:
-            energy = mol.RKS().run(chkfile = 'expt0.chk', _numint = dm21.NeuralNumInt(dm21.Functional.DM21),
-                                conv_tol = 1E-6, conv_tol_grad = 1E-3)
+            energy = dft.RKS(mol)
         else:
-            energy = mol.UKS().run(chkfile = 'expt0.chk', _numint = dm21.NeuralNumInt(dm21.Functional.DM21),
-                                conv_tol = 1E-6, conv_tol_grad = 1E-3) 
+            energy = dft.UKS(mol)
+        energy._numint = dm21.NeuralNumInt(dm21.Functional.DM21)
+        energy.chkfile = f'{Path(file).stem}.chk'
+        energy.conv_tol = 1E-6
+        energy.conv_tol_grad = 1E-3
+        energy.kernel()
         
         # print results in the LOG file specified in mol.output                       
         energy.dump_scf_summary()

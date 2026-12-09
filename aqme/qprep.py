@@ -67,6 +67,8 @@ import sys
 import glob
 import time
 import json
+import math
+import re
 import pandas as pd
 
 from aqme.utils import (
@@ -82,6 +84,8 @@ from aqme.utils import (
     set_destination,
     periodic_table
 )
+from aqme.charge import resolve_charge_mult, store_charge_mult
+from aqme.atom_indices import write_mapped_sdf
 
 from aqme.csearch.crest import xyzall_2_xyz
 from pathlib import Path
@@ -120,6 +124,7 @@ class qprep:
             SystemExit: If invalid configuration or missing required parameters.
         """
         self.start_time = time.time()
+        self.success = True
         self.create_dat = create_dat
         
         # Initialize configuration
@@ -153,7 +158,7 @@ class qprep:
                 f"\nx  Format {file_format} not supported! Accepted: {', '.join(self.SUPPORTED_FORMATS)}"
             )
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
             
         # Validate QM program
         if not self.args.program or self.args.program.lower() not in self.SUPPORTED_PROGRAMS:
@@ -161,13 +166,13 @@ class qprep:
                 '\nx  Specify supported program: "gaussian" or "orca"'
             )
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
             
         # Validate QM input
         if self.args.qm_input == "" and self.create_dat:
             self.args.log.write("x  No keywords specified (qm_input=KEYWORDS_LINE).")
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
             
         # Validate gen/genecp setup
         self._validate_gen_basis()
@@ -186,14 +191,14 @@ class qprep:
                 "x  Gen(ECP) atoms specified but missing bs_nogen=BASIS_SET"
             )
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
             
         if self.args.bs_gen == "" and self.create_dat:
             self.args.log.write(
                 "x  Gen(ECP) atoms specified but missing bs_gen=BASIS_SET"
             )
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
             
     def _setup_environment(self):
         """Configure working environment and parameters."""
@@ -211,7 +216,7 @@ class qprep:
         """Process all input files and generate QM inputs."""
         for file in self.args.files:
             file_format = os.path.basename(Path(file)).split('.')[-1].lower()
-            name = os.path.basename(Path(file)).split('.')[0]
+            name = Path(file).stem
             
             if file_format in ['sdf', 'xyz', 'pdb']:
                 self._process_molecular_file(file, file_format, name)
@@ -233,8 +238,9 @@ class qprep:
                 self.sdf_2_com(sdf_file, self.destination, file_format)
                 if self.create_dat:
                     self.args.log.write(f"o  {name} processed at {self.destination}")
-            except OSError:
-                self.args.log.write(f"x  {name} couldn't be processed!")
+            except (OSError, ValueError) as exc:
+                self.success = False
+                self.args.log.write(f"x  {name} couldn't be processed: {exc}")
                 continue
                 
             # Cleanup temporary files
@@ -253,6 +259,7 @@ class qprep:
         )
         
         if not found_coords:
+            self.success = False
             return
             
         qprep_data = {
@@ -309,12 +316,18 @@ class qprep:
             mult = self.args.mult if self.args.mult is not None else read_xyz_charge_mult(conf_file)[1]
             
             # Convert to SDF using OpenBabel
-            sdf_path = f"{conf_file.split('.xyz')[0]}.sdf"
+            sdf_path = str(Path(conf_file).with_suffix(".sdf"))
             command = [
                 "obabel", "-ixyz", conf_file, "-osdf", f"-O{sdf_path}",
-                "--property", f"Real charge={charge}", ";", f"Mult={mult}"
             ]
-            subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            # QM/transition-state geometries can have nonstandard valences.
+            # Keep their atoms and properties for QPREP without sanitizing bonds.
+            mols = list(Chem.SDMolSupplier(sdf_path, removeHs=False, sanitize=False))
+            with Chem.SDWriter(sdf_path) as writer:
+                for mol in mols:
+                    if mol is not None:
+                        write_mapped_sdf(writer, store_charge_mult(mol, charge, mult))
             
             sdf_files.append(sdf_path)
             os.remove(conf_file)  # Clean up XYZ file
@@ -330,9 +343,9 @@ class qprep:
         Returns:
             list: Path to generated SDF file
         """
-        sdf_path = f"{file.split('.pdb')[0]}.sdf"
+        sdf_path = str(Path(file).with_suffix(".sdf"))
         command = ["obabel", "-ipdb", file, "-osdf", f"-O{sdf_path}"]
-        subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
         return [sdf_path]
         
     def _finalize(self):
@@ -354,9 +367,9 @@ class qprep:
             
         Note:
             Uses lowest_only, lowest_n and e_threshold_qprep settings to
-            filter conformers if specified.
+            filter conformers by Energy, regardless of SDF record order.
         """
-        sdf_name = os.path.basename(Path(sdf_file)).split(".")[0]
+        sdf_name = Path(sdf_file).stem
         
         # Determine conformer filtering criteria
         low_check = self._get_conformer_filter()
@@ -532,11 +545,8 @@ class qprep:
         Returns:
             bool: True if PAL directive found
         """
-        pal_list = ['%pal','pal1','pal3','pal3','pal4','pal5','pal6','pal7','pal8']
-        return any(
-            kw.rstrip("\n").lower() in pal_list 
-            for kw in self.args.qm_input.split()
-        )
+        keywords = '\n'.join(line.split('#', 1)[0] for line in self.args.qm_input.splitlines())
+        return re.search(r'%pal\b|\bpal[1-9]\d*\b', keywords, re.IGNORECASE) is not None
 
 
     def get_tail(self, qprep_data):
@@ -551,7 +561,7 @@ class qprep:
             str: Formatted tail section
         """
         if self.args.program.lower() != "gaussian":
-            return ""
+            return self.args.qm_end or ""
             
         parts = []
         modifysph_line = ""
@@ -676,7 +686,7 @@ class qprep:
             f.write(header)
             f.write("\n")
             f.write(coords)
-            f.write("\n*" if self.args.program.lower() == "orca" else "\n\n")
+            f.write(("\n*\n" if tail else "\n*") if self.args.program.lower() == "orca" else "\n\n")
             f.write(tail)
             f.write("\n\n")
             
@@ -780,17 +790,7 @@ class qprep:
         cartesians = mol.GetConformers()[0].GetPositions()
         
         # Get charge
-        try:
-            charge = int(mol.GetProp("Real charge"))
-        except KeyError:
-            charge = Chem.GetFormalCharge(mol)
-            
-        # Get multiplicity
-        try:
-            mult = int(mol.GetProp("Mult"))
-        except KeyError:
-            n_radicals = sum(a.GetNumRadicalElectrons() for a in mol.GetAtoms())
-            mult = int(n_radicals / 2 * 2 + 1)
+        charge, mult = resolve_charge_mult(mol=mol)
             
         return atom_types, cartesians, charge, mult
         
@@ -830,6 +830,15 @@ class qprep:
             n_atoms, charge, mult = self._parse_gaussian_output(
                 outlines[resume_line:]
             )
+        else:
+            for line in outlines[resume_line:]:
+                fields = line.split()
+                if 'Number of atoms' in line:
+                    n_atoms = int(fields[-1])
+                elif 'Total Charge' in line:
+                    charge = int(fields[-1])
+                elif 'Multiplicity' in line:
+                    mult = int(fields[-1])
             
         atom_types, cartesians = QM_coords(
             outlines, -1, n_atoms, program, ""
@@ -840,8 +849,12 @@ class qprep:
     def _parse_gaussian_output(self, lines):
         """Parse Gaussian output file for molecular info.
         
+        The QM program is already detected in _extract_qm_data, which passes
+        the lines starting at the Gaussian header, so this function only
+        reads the charge/multiplicity and the number of atoms.
+        
         Args:
-            lines (List[str]): File lines to parse
+            lines (List[str]): Gaussian output lines, starting at the header
             
         Returns:
             tuple: (n_atoms, charge, mult)
@@ -849,35 +862,25 @@ class qprep:
         n_atoms = 0
         charge = mult = None
         found_n_atoms = False
-        resume_line = 0
 
         for i, line in enumerate(lines):
-            if line.find("Gaussian, Inc."):
-                program = "gaussian"
-                resume_line = i
-                break
-            elif line[i].find("O   R   C   A"):
-                program = "orca"
-                resume_line = i
+            # get charge and mult
+            if line.find("Charge = ") > -1:
+                fields = line.split()
+                if len(fields) >= 6:
+                    charge = int(fields[2])
+                    mult = int(fields[5])
+            # get number of atoms
+            elif line.find("Symbolic Z-matrix:") > -1:
+                for j in range(i + 2, len(lines)):
+                    if len(lines[j].split()) > 0:
+                        n_atoms += 1
+                    else:
+                        found_n_atoms = True
+                        break
+            elif found_n_atoms:
                 break
 
-        for i in range(resume_line, len(lines)):
-            if program == "gaussian":
-                # get charge and mult
-                if lines[i].find("Charge = ") > -1:
-                    charge = int(lines[i].split()[2])
-                    mult = int(lines[i].split()[5].rstrip("\n"))
-                # get number of atoms
-                elif lines[i].find("Symbolic Z-matrix:") > -1:
-                    for j in range(i + 2, len(lines)):
-                        if len(lines[j].split()) > 0:
-                            n_atoms += 1
-                        else:
-                            found_n_atoms = True
-                            break
-                elif found_n_atoms:
-                    break
-              
         return n_atoms, charge, mult
         
     def _extract_json_data(self, file):
@@ -910,19 +913,7 @@ class qprep:
         Returns:
             tuple: (charge, mult) with defaults applied
         """
-        # Set charge
-        if self.args.charge is not None:
-            charge = self.args.charge
-        elif charge is None:
-            charge = 0
-            
-        # Set multiplicity  
-        if self.args.mult is not None:
-            mult = self.args.mult
-        elif mult is None:
-            mult = 1
-            
-        return charge, mult
+        return resolve_charge_mult(self.args.charge, self.args.mult, file_charge=charge, file_mult=mult)
 
 
     def check_level_of_theory(self):
@@ -1070,7 +1061,8 @@ def QM_coords(outlines, min_RMS, n_atoms, program, keywords_line):
         - atom_types (List[str]): List of atomic symbols 
         - cartesians (List[List[float]]): XYZ coordinates for each atom
     """
-    # Only Gaussian supported for now
+    if program == "orca":
+        return _parse_orca_coordinates(outlines, min_RMS, n_atoms)
     if program != "gaussian":
         return [], []
         
@@ -1083,7 +1075,41 @@ def QM_coords(outlines, min_RMS, n_atoms, program, keywords_line):
         
     # Parse coordinates
     return _parse_gaussian_coordinates(outlines, range_lines[0], range_lines[1])
-    
+
+
+def _parse_orca_coordinates(outlines, geometry_index, n_atoms):
+    """Read complete ORCA Cartesian blocks in angstroms, ignoring A.U. blocks."""
+    blocks = []
+    symbols = set(periodic_table())
+    expected_atoms = n_atoms
+    for index, line in enumerate(outlines):
+        header = line.upper()
+        if "CARTESIAN COORDINATES" not in header or not any(
+            unit in header for unit in ("ANGSTROEM", "ANGSTROM")
+        ):
+            continue
+        atom_types, cartesians = [], []
+        for row_index in range(index + 1, len(outlines)):
+            row = outlines[row_index]
+            fields = row.split()
+            if not atom_types and (not fields or set(row.strip()) == {"-"}):
+                continue
+            if len(fields) != 4 or fields[0] not in symbols:
+                break
+            try:
+                xyz = [float(value.replace("D", "E")) for value in fields[1:]]
+            except ValueError:
+                break
+            atom_types.append(fields[0])
+            cartesians.append(xyz)
+        if atom_types and (not expected_atoms or len(atom_types) == expected_atoms):
+            expected_atoms = expected_atoms or len(atom_types)
+            blocks.append((atom_types, cartesians))
+    if not blocks or geometry_index >= len(blocks):
+        return [], []
+    return blocks[geometry_index if geometry_index >= 0 else -1]
+
+
 def _find_coordinate_section(outlines, target_ori, min_RMS, n_atoms):
     """Locate coordinate section in output file.
     
@@ -1118,7 +1144,8 @@ def _find_rms_coordinates(outlines, target_ori, min_RMS, n_atoms):
         if target_ori in line:
             count_RMS += 1
             if count_RMS == min_RMS:
-                return [i + 5, i + 5 + n_atoms]
+                bounds = [i + 5, i + 5 + n_atoms]
+                return bounds if _parse_gaussian_coordinates(outlines, *bounds)[0] else []
     return []
     
 def _find_final_coordinates(outlines, target_ori, n_atoms): 
@@ -1134,7 +1161,9 @@ def _find_final_coordinates(outlines, target_ori, n_atoms):
     """
     for i in reversed(range(len(outlines))):
         if target_ori in outlines[i]:
-            return [i + 5, i + 5 + n_atoms]
+            bounds = [i + 5, i + 5 + n_atoms]
+            if _parse_gaussian_coordinates(outlines, *bounds)[0]:
+                return bounds
     return []
     
 def _parse_gaussian_coordinates(outlines, start, end):
@@ -1151,17 +1180,26 @@ def _parse_gaussian_coordinates(outlines, start, end):
     per_tab = periodic_table()
     atom_types = []
     cartesians = []
+    if start < 0 or end > len(outlines) or end <= start:
+        return [], []
     
     for i in range(start, end):
         fields = outlines[i].split()
         
         # Get atom symbol
-        massno = int(fields[1])
+        if len(fields) < 6:
+            return [], []
+        try:
+            massno = int(fields[1])
+            coords = [float(x.replace('D', 'E')) for x in fields[3:6]]
+        except ValueError:
+            return [], []
+        if not 0 < massno < len(per_tab) or not all(math.isfinite(x) for x in coords):
+            return [], []
         atom_symbol = per_tab[massno] if massno < len(per_tab) else "XX"
         atom_types.append(atom_symbol)
         
         # Get coordinates
-        coords = [float(x) for x in fields[3:6]]
         cartesians.append(coords)
         
     return atom_types, cartesians

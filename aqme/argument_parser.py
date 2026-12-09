@@ -3,6 +3,7 @@
 #####################################################.
 
 import os
+from copy import deepcopy
 
 var_dict = {
     "varfile": None,
@@ -26,7 +27,9 @@ var_dict = {
     "constraints_dist": [],
     "constraints_angle": [],
     "constraints_dihedral": [],
-    "ewin_cmin": 5.0,
+    "freeze": [],
+    "aromatic_int": [],
+    "ewin_cmin": 50.0,  #5
     "ewin_csearch": 5.0,
     "opt_fmax": 0.05,
     "opt_steps": 1000,
@@ -38,12 +41,12 @@ var_dict = {
     "auto_cluster": True,
     "ff": "MMFF",
     "seed": 62609,
-    "rms_threshold": 0.25,
+    "rms_threshold": 0.25, #0.25
     "max_matches_rmsd": 1000,
     "energy_threshold": 0.25,
     "initial_energy_threshold": 0.0001,
+    "pmi_threshold": 500.0,
     "max_mol_wt": 0,
-    "ani_method": "ANI2x",
     "stacksize": "1G",
     "xtb_keywords": None,
     "single_system": False,
@@ -71,7 +74,6 @@ var_dict = {
     "files": [],
     "atom_types": [],
     "cartesians": [],
-    "dup": True,
     "dup_threshold": 0.0001,
     "ro_threshold": 0.1,
     "amplitude_ifreq": 0.2,
@@ -93,11 +95,7 @@ var_dict = {
     "crest_force": 0.5,
     "prefix": "",
     "qdescp": False,
-    "qdescp_temp": 300,
-    "qdescp_acc": 1,
-    "qdescp_opt": 'normal',
     "qdescp_solvent": None,
-    "gfn_version": '2',
     "vbur_radius": 'auto',
     "boltz": True,
     "nmr_atoms": [6, 1],  # [C,H]
@@ -106,14 +104,15 @@ var_dict = {
     "nmr_experim": None,
     "nodup_check": False,
     "qdescp_atoms": [],
-    "xtb_opt": True,
-    "dbstep_r": 3.5,
+    "geom_opt": True,
     "robert": True,
     "csv_name": None,
     "crest_runs": 1,
     "crest_nclust": 0.4,
     "debug": False,
     "pytest_testing": False,
+    "freq": False,
+    "target": "minima",
 }
 
 
@@ -127,13 +126,11 @@ def set_options(kwargs):
     options = options_add()
     # dictionary containing default values for options
 
-    for key in var_dict:
-        vars(options)[key] = var_dict[key]
-    for key in kwargs:
-        if key in var_dict:
-            vars(options)[key] = kwargs[key]
-        elif key.lower() in var_dict:
-            vars(options)[key.lower()] = kwargs[key.lower()]
+    vars(options).update(deepcopy(var_dict))
+    for key, value in kwargs.items():
+        normalized = key.lower()
+        if normalized in var_dict:
+            vars(options)[normalized] = deepcopy(value)
         else:
             print("Warning! Option: [", key,":",kwargs[key],"] provided but no option exists, try the online documentation to see available options for each module.",)
 

@@ -1,11 +1,20 @@
-from setuptools import setup, find_packages
-version = "2.0.0"
+import runpy
+from pathlib import Path
+
+from setuptools import setup, find_namespace_packages
+
+version_file = Path(__file__).resolve().parent / "aqme" / "_version.py"
+version = runpy.run_path(str(version_file))["AQME_VERSION"]
 setup(
     name="aqme",
-    packages=find_packages(exclude=["tests"]),
-    package_data={"aqme": ["templates/*"]},
+    packages=find_namespace_packages(
+        include=["aqme", "aqme.*"],
+        exclude=["*.__pycache__", "*.__pycache__.*"],
+    ),
+    package_data={"aqme.templates": ["*.csv", "*.sdf"]},
     version=version,
-    license="MIT",
+    license_expression="MIT",
+    license_files=["LICENSE"],
     description="Automated Quantum Mechanical Environments",
     long_description="Documentation in Read The Docs: https://aqme.readthedocs.io",
     long_description_content_type="text/markdown",
@@ -20,28 +29,27 @@ setup(
         "DFT",
         "automated",
     ],
-    url="https://github.com/jvalegre/aqme",
-    download_url=f"https://github.com/jvalegre/aqme/archive/refs/tags/{version}.tar.gz",
+    url="https://github.com/TheAlegreGroup/aqme",
+    download_url=f"https://github.com/TheAlegreGroup/aqme/archive/refs/tags/{version}.tar.gz",
     classifiers=[
         "Development Status :: 5 - Production/Stable",  # Chose either "3 - Alpha", "4 - Beta" or "5 - Production/Stable" as the current state of your package
         "Intended Audience :: Developers",  # Define that your audience are developers
         "Topic :: Software Development :: Build Tools",
-        "License :: OSI Approved :: MIT License",
-        "Programming Language :: Python :: 3.11",
-        "Programming Language :: Python :: 3.12",
-        "Programming Language :: Python :: 3.13",
         "Programming Language :: Python :: 3.14",
+        "Programming Language :: Python :: 3.15",
+        "Programming Language :: Python :: 3.16",
     ],
     install_requires=[
-        "PyYAML==6.0.3",
-        "pandas==2.3.3",
+        "PyYAML==6.0.4",
+        "pandas==3.1.2",
         "progress==1.6.1",
-        "numpy==2.3.4",
-        "rdkit==2025.9.1",
+        "numpy==2.5.5",
+        "rdkit==2026.9.3",
         "cclib==1.8.1",
-        "cffi==2.0.0",
+        "cffi==2.1.1",
         "morfeus-ml==0.8.0",
+        "ase==3.28.0",
     ],
-    python_requires=">=3.11",
+    python_requires=">=3.14",
     include_package_data=True,
 )

@@ -8,6 +8,8 @@ import glob
 import pandas as pd
 import json
 import cclib
+import re
+from datetime import timedelta
 from pathlib import Path
 from aqme.utils import move_file, read_file, Logger
 import numpy as np
@@ -148,7 +150,7 @@ def _extract_file_metadata(file):
     Returns:
         dict: Metadata containing file, program, grid_type, level_of_theory, dispersion, solvation
     """
-    file_name = os.path.basename(Path(file)).split(".")[0]
+    file_name = Path(file).stem
     
     with open(file) as json_file:
         cclib_data = json.load(json_file)
@@ -189,7 +191,8 @@ def _build_fullcheck_dataframe(files):
     Returns:
         pd.DataFrame: DataFrame with file metadata
     """
-    df_fullcheck = pd.DataFrame(
+    return pd.DataFrame.from_records(
+        [_extract_file_metadata(file) for file in files],
         columns=[
             "file",
             "program",
@@ -200,20 +203,6 @@ def _build_fullcheck_dataframe(files):
         ]
     )
     
-    for file in files:
-        metadata = _extract_file_metadata(file)
-        df_fullcheck.loc[len(df_fullcheck.index)] = [
-            metadata["file"],
-            metadata["program"],
-            metadata["grid_type"],
-            metadata["level_of_theory"],
-            metadata["dispersion"],
-            metadata["solvation"],
-        ]
-    
-    return df_fullcheck
-
-
 def _generate_fullcheck_report(df_fullcheck):
     """Generate full check analysis report text.
     
@@ -284,7 +273,7 @@ def full_check(w_dir_main=os.getcwd(), destination_fullcheck="", files="*.json",
     destination_fullcheck : str
         Destination folder for the fullcheck report file
     files : str or list
-        JSON file pattern (e.g., '*.json') or list of file paths
+        JSON file pattern (e.g., ``*.json``) or list of file paths
     log : aqme.utils.Logger, optional
         Logger for output. If None, creates default logger.
     """
@@ -357,8 +346,13 @@ def _remove_ts_bonds_from_diff(diff, isom_data, file):
             for i, ts_idx in enumerate(ts_atoms):
                 for j, ts_idx_2 in enumerate(ts_atoms):
                     if j > i:
-                        diff[int(ts_idx)][int(ts_idx_2)] = 0
-                        diff[int(ts_idx_2)][int(ts_idx)] = 0
+                        from aqme.atom_indices import integer_index
+                        first = integer_index(ts_idx, "TS_atom_idx")
+                        second = integer_index(ts_idx_2, "TS_atom_idx")
+                        if first >= len(diff) or second >= len(diff):
+                            raise ValueError("TS_atom_idx uses zero-based coordinate rows and is out of range")
+                        diff[first][second] = 0
+                        diff[second][first] = 0
     
     return diff
 
@@ -401,6 +395,28 @@ def check_isomerization(isom_data, file):
     
     # Check if any connectivity changed
     isomerized = np.any(diff)
+    # Ordinary geometry checks compare molecular connectivity, not the row
+    # ordering chosen by a QM program. TS exclusions retain their explicit
+    # coordinate-row semantics and must not be remapped by graph matching.
+    if isomerized and isom_data["Initial csv"].empty:
+        from rdkit import Chem
+
+        def connectivity_mol(symbols, matrix):
+            mol = Chem.RWMol()
+            for symbol in symbols:
+                atom = Chem.Atom(symbol)
+                atom.SetNoImplicit(True)
+                mol.AddAtom(atom)
+            for first in range(len(symbols)):
+                for second in range(first + 1, len(symbols)):
+                    if matrix[first][second]:
+                        mol.AddBond(first, second, Chem.BondType.SINGLE)
+            return mol.GetMol()
+
+        initial = connectivity_mol(isom_data["Atoms input"], init_connectivity)
+        final = connectivity_mol(isom_data["Atoms output"], final_connectivity)
+        isomerized = not (initial.GetNumBonds() == final.GetNumBonds()
+                          and final.HasSubstructMatch(initial))
     
     return isomerized
 
@@ -520,11 +536,11 @@ def _detect_qm_program(outlines):
     for i, line in enumerate(outlines):
         # Gaussian detection
         if line.strip() == "Cite this work as:":
-            qm_program = outlines[i + 1]
-            metadata["QM program"] = qm_program[1:-2]
+            qm_program = outlines[i + 1].strip().rstrip(',') if i + 1 < len(outlines) else "Gaussian"
+            metadata["QM program"] = qm_program or "Gaussian"
             
-            for j in range(i, i + 60):
-                if "**********" in outlines[j]:
+            for j in range(i, min(i + 60, len(outlines))):
+                if "**********" in outlines[j] and j + 2 < len(outlines):
                     run_date = outlines[j + 2].strip()
                     metadata["run date"] = run_date
                     break
@@ -532,8 +548,9 @@ def _detect_qm_program(outlines):
         
         # ORCA detection
         elif "* O   R   C   A *" in line:
-            for j in range(i, i + 100):
-                if "Program Version" in outlines[j].strip():
+            metadata["QM program"] = "ORCA"
+            for j in range(i, min(i + 100, len(outlines))):
+                if "Program Version" in outlines[j].strip() and len(outlines[j].split()) > 2:
                     version_program = "ORCA version " + outlines[j].split()[2]
                     metadata["QM program"] = version_program
                     break
@@ -553,7 +570,7 @@ def _extract_gaussian_keywords(outlines, i):
         str: Complete keywords line
     """
     keywords_line = ""
-    for j in range(i, i + 10):
+    for j in range(i, min(i + 10, len(outlines))):
         if "----------" in outlines[j]:
             break
         else:
@@ -570,15 +587,16 @@ def _parse_gaussian_keywords(keywords_line, cclib_data):
     """
     qm_solv, qm_disp = "gas_phase", "none"
     calc_type = "ground_state"
-    calcfc_found, ts_found = False, False
+    # TS/QST requests define the stationary point; Hessian initialization
+    # (CalcFC, ReadFC, etc.) is independent of that choice.
+    ts_found = False
+    for match in re.finditer(r"\bopt\b\s*(?:=\s*)?(?:\(([^)]*)\)|([a-z0-9]+))?", keywords_line.lower()):
+        options = match.group(1) or match.group(2) or ""
+        if any(option.strip() in {'ts', 'qst2', 'qst3'} for option in options.split(',')):
+            ts_found = True
     
     for keyword in keywords_line.split():
-        if keyword.lower().find("opt") > -1:
-            if keyword.lower().find("calcfc") > -1:
-                calcfc_found = True
-            if keyword.lower().find("ts") > -1:
-                ts_found = True
-        elif keyword.lower().startswith("scrf"):
+        if keyword.lower().startswith("scrf"):
             qm_solv = keyword
         elif keyword.lower().startswith("emp"):
             qm_disp = keyword
@@ -587,7 +605,7 @@ def _parse_gaussian_keywords(keywords_line, cclib_data):
         elif keyword == 'genecp' or 'genecp' in keyword.split('/'):
             cclib_data["metadata"]["basis set"] = 'genecp'
     
-    if calcfc_found and ts_found:
+    if ts_found:
         calc_type = "transition_state"
     
     cclib_data["metadata"]["solvation"] = qm_solv
@@ -612,8 +630,9 @@ def _extract_gaussian_metadata(cclib_data, outlines):
         
         # Extract number of processors
         elif "%nprocs" in line:
-            nprocs = int(line.strip().split("=")[-1])
-            cclib_data["metadata"]["processors"] = nprocs
+            match = re.search(r'%nprocs(?:shared)?\s*=\s*(\d+)', line, re.IGNORECASE)
+            if match:
+                cclib_data["metadata"]["processors"] = int(match.group(1))
         
         # Extract keywords line
         elif "#" in line and "keywords line" not in cclib_data["metadata"]:
@@ -623,10 +642,13 @@ def _extract_gaussian_metadata(cclib_data, outlines):
         
         # Basis set name
         elif line[1:15] == "Standard basis":
-            cclib_data["metadata"]["basis set"] = line.split()[2]
+            if len(line.split()) > 2:
+                cclib_data["metadata"]["basis set"] = line.split()[2]
         
         # Functional
         if not hasattr(cclib_data, "BOMD") and line[1:9] == "SCF Done":
+            if len(line.split()) < 3 or '(' not in line.split()[2] or ')' not in line.split()[2]:
+                continue
             t1 = line.split()[2]
             if t1 == "E(RHF)":
                 cclib_data["metadata"]["functional"] = "HF"
@@ -644,9 +666,11 @@ def _extract_gaussian_metadata(cclib_data, outlines):
                 5: "ultrafine",
                 7: "superfine",
             }
-            IRadAn = int(line.strip().split()[-3])
-            grid = grid_lookup[IRadAn]
-            cclib_data["metadata"]["grid type"] = grid
+            fields = line.strip().split()
+            if len(fields) >= 3 and fields[-3].isdigit():
+                grid = grid_lookup.get(int(fields[-3]))
+                if grid is not None:
+                    cclib_data["metadata"]["grid type"] = grid
         
         if "functional" in cclib_data["metadata"] and "grid type" in cclib_data["metadata"]:
             break
@@ -758,6 +782,39 @@ def _extract_gaussian_properties(cclib_data, outlines):
             cclib_data["rotational"]["rotational temperatures"] = rotemp
 
 
+def _extract_gaussian_nmr(cclib_data, outlines):
+    """Fill shielding tensors missing from older Gaussian cclib parsers.
+
+    Use the flat cclib nmrtensors schema, with zero-based atom keys and ppm
+    isotropic shieldings. Keep values already provided by the cclib parser.
+    """
+    number = r"[-+\d.EeDd]+"
+    header = re.compile(r"^\s*(\d+)\s+[A-Za-z]+\s+Isotropic\s*=\s*(" + number + r")")
+    component = re.compile(r"([XYZ]{2})\s*=\s*(" + number + r")")
+    parsed = {}
+    for i, line in enumerate(outlines):
+        match = header.match(line)
+        if match is None:
+            continue
+        index = int(match.group(1)) - 1
+        if index < 0 or index >= cclib_data.get('natom', 0):
+            continue
+        tensor = {'isotropic': float(match.group(2).replace('D', 'E').replace('d', 'e'))}
+        values = {
+            label: float(value.replace('D', 'E').replace('d', 'e'))
+            for row in outlines[i + 1:i + 4]
+            for label, value in component.findall(row)
+        }
+        if len(values) == 9:
+            tensor['total'] = [[values[row + col] for col in 'XYZ'] for row in 'XYZ']
+        parsed[index] = tensor
+    tensors = cclib_data.setdefault('nmrtensors', {}) if parsed else {}
+    for index, tensor in parsed.items():
+        existing = tensors.setdefault(index, {})
+        for key, value in tensor.items():
+            existing.setdefault(key, value)
+
+
 def _extract_orca_keywords(outlines, i):
     """Extract keywords line from ORCA output.
     
@@ -769,7 +826,7 @@ def _extract_orca_keywords(outlines, i):
         str: Complete keywords line
     """
     keywords_line = ""
-    for j in range(i, i + 100):
+    for j in range(i, min(i + 100, len(outlines))):
         if "*" in outlines[j]:
             break
         else:
@@ -788,9 +845,8 @@ def _parse_orca_keywords(keywords_line, cclib_data):
     for keyword in keywords_line.split():
         if keyword.lower() in ["optts", 'neb-ts']:
             calc_type = "transition_state"
-            break
-        if keyword.lower()[0:3] == 'pal':
-            cclib_data["metadata"]["processors"] = keyword[3]
+        if keyword.lower().startswith('pal') and keyword[3:].isdigit():
+            cclib_data["metadata"]["processors"] = keyword[3:]
     cclib_data["metadata"]["ground or transition state"] = calc_type
 
 
@@ -809,7 +865,10 @@ def _extract_orca_metadata(cclib_data, outlines):
     # Extract final energy
     for i in reversed(range(0, len(outlines))):
         if outlines[i][:25] == "FINAL SINGLE POINT ENERGY":
-            orca_e = float(outlines[i].split()[-1])
+            try:
+                orca_e = float(outlines[i].split()[-1])
+            except ValueError:
+                continue
             if not hasattr(cclib_data, "energy"):
                 cclib_data["energy"] = {}
             cclib_data["energy"]["final single point energy"] = cclib.parser.utils.convertor(
@@ -821,18 +880,16 @@ def _extract_orca_metadata(cclib_data, outlines):
     for i, line in enumerate(outlines):
         # Number of processors
         if "%pal" in line:
-            pal_line = ''
-            for j in range(i, i + 3):
-                if outlines[j][0] not in ['%', '!'] or "%pal" in outlines[j]:
-                    pal_line += outlines[j].rstrip("\n")[5:]
-            if 'nprocs' in pal_line:
-                nprocs = pal_line.strip().split()[2]
-                cclib_data["metadata"]["processors"] = nprocs
+            pal_line = ' '.join(outlines[i:i + 3])
+            match = re.search(r'\bnprocs\s+(\d+)', pal_line, re.IGNORECASE)
+            if match:
+                cclib_data["metadata"]["processors"] = match.group(1)
         
         # Memory
         elif '%maxcore' in line:
-            mem = int(line.strip().split()[3])
-            cclib_data["metadata"]["memory"] = f'{mem}MB'
+            match = re.search(r'%maxcore\s+(\d+)', line, re.IGNORECASE)
+            if match:
+                cclib_data["metadata"]["memory"] = f'{match.group(1)}MB'
         
         # Input line
         elif "!" in line:
@@ -854,13 +911,14 @@ def _convert_and_save_json(cclib_data, file):
     Returns:
         dict: Converted cclib_data
     """
-    name_path = os.path.basename(Path(file))
-    dir_path = os.path.dirname(Path(file))
-    
     def _convert_ndarrays(obj):
         """Recursively convert all numpy arrays to lists."""
         if isinstance(obj, np.ndarray):
-            return obj.tolist()
+            return _convert_ndarrays(obj.tolist())
+        elif isinstance(obj, np.generic):
+            return _convert_ndarrays(obj.item())
+        elif isinstance(obj, timedelta):
+            return obj.total_seconds()
         elif isinstance(obj, dict):
             return {k: _convert_ndarrays(v) for k, v in obj.items()}
         elif isinstance(obj, list):
@@ -872,7 +930,7 @@ def _convert_and_save_json(cclib_data, file):
     
     cclib_data = _convert_ndarrays(cclib_data)
     
-    with open(f'{dir_path}/{name_path.split(".")[0]}.json', "w") as outfile:
+    with Path(file).with_suffix(".json").open("w") as outfile:
         json.dump(cclib_data, outfile, indent=1)
     
     return cclib_data
@@ -902,15 +960,16 @@ def get_json_data(self, file, cclib_data):
     
     # Detect QM program
     metadata = _detect_qm_program(outlines)
-    if metadata:
-        cclib_data["metadata"] = metadata
+    cclib_data.setdefault("metadata", {}).update(metadata)
+    qm_program = cclib_data["metadata"].get("QM program", "").lower()
     
     # Process based on QM program
-    if cclib_data["metadata"]["QM program"].lower().find("gaussian") > -1:
+    if "gaussian" in qm_program:
         _extract_gaussian_metadata(cclib_data, outlines)
         _extract_gaussian_properties(cclib_data, outlines)
+        _extract_gaussian_nmr(cclib_data, outlines)
     
-    elif cclib_data["metadata"]["QM program"].lower().find("orca") > -1:
+    elif "orca" in qm_program:
         _extract_orca_metadata(cclib_data, outlines)
     
     # Save to JSON if data exists

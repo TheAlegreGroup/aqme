@@ -16,10 +16,12 @@ orbs:
 # See: https://circleci.com/docs/2.0/configuration-reference/#jobs
 jobs:
   build-and-test: # This is the name of the job, feel free to change it to better match what you're trying to do!
+    # Two bins share CSEARCH; the third retains every other module in order.
+    parallelism: 3
     # These next lines defines a Docker executors: https://circleci.com/docs/2.0/executor-types/
     # You can specify an image from Dockerhub or use one of the convenience images from CircleCI's Developer Hub
     # A list of available CircleCI Docker convenience images are available here: https://circleci.com/developer/images/image/cimg/python
-    # The executor is the environment in which the steps below will be executed - below will use a python 3.12 container
+    # AQME's Python environment is created from environment/env_aqme.yaml below.
     # Change the version below to your required version of python
     docker:
       - image: continuumio/miniconda3
@@ -28,58 +30,112 @@ jobs:
     # The python orb's install-packages step will install the dependencies from a Pipfile via Pipenv by default.
     # Here we're making sure we use just use the system-wide pip. By default it uses the project root's requirements.txt.
     # Then run your tests!
+    resource_class: large
     # CircleCI will report the results back to your VCS provider.
     steps:
       - checkout
-      - python/install-packages:
-          pkg-manager: pip
+      - restore_cache:
+          keys:
+            - aqme-pip-v1-{{ arch }}-{{ checksum "environment/env_aqme.yaml" }}-{{ checksum "setup.py" }}
+      # - python/install-packages:
+      #     pkg-manager: pip
           # app-dir: ~/project/package-directory/  # If your requirements.txt isn't in the root directory.
           # pip-dependency-file: test-requirements.txt  # if you have a different name for your requirements file, maybe one that combines your runtime and test requirements.
       - run: |
+          # FAMEX's libmolsymm dependency may build from source on Python 3.14.
+          apt-get update && apt-get install -y --no-install-recommends build-essential libgomp1
+          
+
           # update conda and create env
           conda update -y conda
-          conda create -n cheminf python=3.12
+          conda env create -n cheminf -f environment/env_aqme.yaml
           source activate base 
           conda activate cheminf
           python -m pip install --upgrade pip
-          # install OpenBabel
-          conda install -y -c conda-forge openbabel=3.1.1
-          # install dependencies
-          conda install -y -c conda-forge xtb=6.7.1
-          conda install -y -c conda-forge crest=2.12
-          conda install -y -c conda-forge libgfortran=14.2.0
-          conda install -y -c conda-forge libgomp
-          pip install ase==3.24.0
-          pip install torch==2.5.1 torchvision==0.20.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu
-          pip install torchani==2.2.3
-          # install the dependencies of AQME with pip
-          pip install .
+
+          conda install -y --override-channels -c conda-forge crest=2.12
+          pip install ase==3.28.0
+
+          # install additional test/domain dependencies
+          pip install racerts
+
+          # install dependencies of AQME with pip
+          python -m pip install .
+
           # install and run pytest
           pip install pytest
           pip install pytest-cov
+          pip install coverage==7.18.0
           pip install pytest-mock
-          # the format of the codecov report has to be scpecified or it doesn't create for some reason
-          python -m pytest -v --cov=aqme --cov-report=xml
-          rm -r /tmp/*
-          cp -r * /tmp
-      - persist_to_workspace:
-          root: /tmp
-          paths:
-            - coverage.xml
-            - aqme
 
-  # the codecov orb doesn't work with the miniconda docker, so the coverage report
-  # needs to be stored and loaded in a new job using a python docker
+          # Prove that default refinement, frequencies, TS and QDESCP work in
+          # the base environment before installing any FAMEX/ML dependencies.
+          if [ "$CIRCLE_NODE_INDEX" -eq 2 ]; then
+            export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+            export AQME_REQUIRE_TBLITE_PARITY=1
+            python -c "import importlib.util; assert importlib.util.find_spec('famex') is None"
+            python scripts/run_tests.py --artifacts /tmp/aqme-independent-artifacts tests/test_tblite_independent.py tests/test_qdescp_geometry_handoff.py -v
+          fi
+
+          # Install the parity reference and the MACE-compatible dependency set
+          # together. UMA/fairchem-core requires a separate environment.
+          pip install famex==0.6.0 mace-torch==0.3.17 e3nn==0.4.4 lmdb==3.0.0
+          python -m pip check
+      - save_cache:
+          key: aqme-pip-v1-{{ arch }}-{{ checksum "environment/env_aqme.yaml" }}-{{ checksum "setup.py" }}
+          paths:
+            - /root/.cache/pip
+      - run: |
+          source activate base
+          conda activate cheminf
+          export OMP_NUM_THREADS=1
+          export OPENBLAS_NUM_THREADS=1
+          export MKL_NUM_THREADS=1
+          # Require the real MACE electronic-state geometry regression.
+          export AQME_REQUIRE_MACE_STATE=1
+          # A missing reference must fail CI instead of skipping geometry parity.
+          export AQME_REQUIRE_TBLITE_PARITY=1
+          test "$CIRCLE_NODE_TOTAL" = 3
+          mkdir -p /tmp/aqme-mutation-artifacts
+          if [ "$CIRCLE_NODE_INDEX" -eq 2 ]; then
+            python scripts/mutation_smoke.py --artifacts /tmp/aqme-mutation-artifacts
+          fi
+          python scripts/run_tests.py --ci-bin "$CIRCLE_NODE_INDEX" --artifacts /tmp/aqme-test-artifacts -v --durations=20 --cov=aqme --cov-branch
+
+          # Distinct filenames prevent parallel workspace layers from colliding.
+          mkdir -p /tmp/aqme-ci-workspace/coverage-data
+          cp /tmp/aqme-test-artifacts/.coverage "/tmp/aqme-ci-workspace/coverage-data/.coverage.bin-${CIRCLE_NODE_INDEX}"
+          cp /tmp/aqme-test-artifacts/ci-plan.json "/tmp/aqme-ci-workspace/coverage-data/plan-${CIRCLE_NODE_INDEX}.json"
+      - store_artifacts:
+          path: /tmp/aqme-mutation-artifacts
+      - store_artifacts:
+          path: /tmp/aqme-independent-artifacts
+      - store_test_results:
+          path: /tmp/aqme-test-artifacts/test-results
+      - store_artifacts:
+          path: /tmp/aqme-test-artifacts
+      - persist_to_workspace:
+          root: /tmp/aqme-ci-workspace
+          paths:
+            - coverage-data
+
+  # Combine branch measurements from all three bins before uploading one report.
   codecov-coverage:
     docker:
-      - image: cimg/python:3.12
+      - image: cimg/python:3.14
     steps:
-      - attach_workspace:
-          at: /tmp
-      # this checkout step is necessary to avoid an issue in which codecov thinks the report is empty
       - checkout
+      - attach_workspace:
+          at: /tmp/aqme-ci-workspace
+      - run:
+          name: Validate all CI bins and combine branch coverage
+          command: |
+            python -m pip install coverage==7.18.0
+            python scripts/combine_ci_coverage.py --data-dir /tmp/aqme-ci-workspace/coverage-data --report /tmp/aqme-combined-coverage/coverage.xml
+      - store_artifacts:
+          path: /tmp/aqme-combined-coverage
       - codecov/upload:
-          file: /tmp/coverage.xml
+          file: /tmp/aqme-combined-coverage/coverage.xml
           token: CODECOV_TOKEN
 # Invoke jobs via workflows
 # See: https://circleci.com/docs/2.0/configuration-reference/#workflows

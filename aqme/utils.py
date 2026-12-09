@@ -5,6 +5,7 @@
 
 import os
 import re
+import csv
 import subprocess
 import sys
 import time
@@ -12,8 +13,15 @@ import getopt
 import glob
 import yaml
 import ast
+import contextlib
+import tempfile
+import math
+import json
+import platform
+from importlib.metadata import PackageNotFoundError, version
+from contextvars import ContextVar
 from pathlib import Path
-from rdkit.Chem.rdMolAlign import GetBestRMS
+from rdkit.Chem.rdMolAlign import GetBestRMS, AlignMol
 from rdkit.Chem.rdmolops import RemoveHs
 from rdkit.Chem import AllChem as Chem
 from aqme.argument_parser import set_options, var_dict
@@ -23,21 +31,42 @@ GAS_CONSTANT = 8.3144621  # J / K / mol
 J_TO_AU = 4.184 * 627.509541 * 1000.0  # UNIT CONVERSION
 T = 298.15
 
-obabel_version = "3.1.1" # this MUST match the meta.yaml
-aqme_version = "2.0.1"
+from aqme._version import AQME_VERSION
+
+obabel_version = "3.2.1"  # Match environment/env_aqme.yaml.
+aqme_version = AQME_VERSION
 time_run = time.strftime("%Y/%m/%d %H:%M:%S", time.localtime())
 aqme_ref = f"AQME v {aqme_version}, Alegre-Requena, J. V.; Sowndarya, S.; Perez-Soto, R.; Alturaifi, T.; Paton, R. AQME: Automated Quantum Mechanical Environments for Researchers and Educators. Wiley Interdiscip. Rev. Comput. Mol. Sci. 2023, 13, e1663 (DOI: 10.1002/wcms.1663)."
-xtb_version = '6.7.1'
+qdescp_ref = "Dalmau, D; Jacot-Descombes, L.; Kalikadien, A.; Manzanilla, B.; Pidko, E. A.; Jorner, K.; Sigman, M. S.; Alegre-Requena, J. V. Cost-Effective Quantum-Mechanical Workflows for Molecular Machine Learning. ACS Catal. 2026, 16, 12565-12574. (DOI: 10.1021/acscatal.6c02583)"
+famex_ref = "FAMEX Development Team, FAMEX: Fast Mechanistic Explorer (2026). Available at https://github.com/rlaplaza-lab/famex"
+xtb_version = '6.8.0'
 crest_version = '2.12'
 
 RDLogger.DisableLog("rdApp.*")
+
+_nested_call_active = False
+@contextlib.contextmanager
+def nested_call():
+    """Mark AQME modules instantiated inside this block as internally triggered."""
+    global _nested_call_active
+    previous = _nested_call_active
+    _nested_call_active = True
+    try:
+        yield
+    finally:
+        _nested_call_active = previous
+
+
+def is_nested_call():
+    """Return True while running inside a `nested_call()` block."""
+    return _nested_call_active
 
 
 def run_command(command, outfile, cwd=None, env=None):
     """Run subprocess command and save output to file.
     
     Executes a command in a subprocess and redirects stdout to a file.
-    Stderr is suppressed. The command runs without showing terminal output.
+    Both output streams are saved. Nonzero exit codes raise CalledProcessError.
     
     Args:
         command (list): Command and arguments to execute
@@ -46,12 +75,13 @@ def run_command(command, outfile, cwd=None, env=None):
         env (dict, optional): Environment variables for subprocess
     """
     with open(outfile, "w") as output:
-        subprocess.run(
+        return subprocess.run(
             command, 
             stdout=output, 
-            stderr=subprocess.DEVNULL, 
+            stderr=subprocess.STDOUT,
             cwd=cwd, 
-            env=env
+            env=env,
+            check=True,
         )
 
 
@@ -125,6 +155,30 @@ def load_from_yaml(self):
     return self, txt_yaml
 
 
+_task_log_buffer = ContextVar("aqme_task_log_buffer", default=None)
+
+
+def run_with_log_buffer(function, log, *args):
+    """Keep a worker's AQME messages together without redirecting stdout."""
+    messages = []
+    token = _task_log_buffer.set((log, messages))
+    try:
+        return blocking_wrapper(function, *args), messages, None
+    except BaseException as exc:
+        return None, messages, exc
+    finally:
+        _task_log_buffer.reset(token)
+
+
+def emit_task_log(outcome, log):
+    result, messages, error = outcome
+    for message in messages:
+        log.write(message)
+    if error is not None:
+        raise error
+    return result
+
+
 class Logger:
     """Wrapper class for file-based logging with console output.
     
@@ -158,6 +212,10 @@ class Logger:
         Args:
             message (str): Text to log
         """
+        capture = _task_log_buffer.get()
+        if capture is not None and capture[0] is self:
+            capture[1].append(message)
+            return
         try:
             self.log.write(f"{message}\n")
         except AttributeError:
@@ -169,6 +227,9 @@ class Logger:
         
         Safely closes file handle. Does nothing if file logging is disabled.
         """
+        capture = _task_log_buffer.get()
+        if capture is not None and capture[0] is self:
+            return  # The parent owns the shared file and flushes this task first.
         try:
             self.log.close()
         except AttributeError:
@@ -209,12 +270,12 @@ def set_destination(self, module):
     """
     if self.args.destination is None:
         destination = self.args.initial_dir.joinpath(module)
-    elif self.args.initial_dir.joinpath(self.args.destination).exists():
-        destination = Path(self.args.initial_dir.joinpath(self.args.destination))
     else:
-        destination = Path(self.args.destination)
+        destination = Path(self.args.destination).expanduser()
+        if not destination.is_absolute():
+            destination = self.args.initial_dir / destination
     
-    return destination
+    return Path(os.path.abspath(destination))
 
 
 def _parse_gaussian_input(input_lines):
@@ -316,7 +377,7 @@ def get_info_input(file):
     else:
         raise ValueError(f"Unsupported file extension: {file_extension}")
 
-def get_conf_RMS(mol1, mol2, c1, c2, heavy, max_matches_rmsd):
+def get_conf_RMS(mol1, mol2, c1, c2, heavy, max_matches_rmsd, threshold=None):
     """Calculate RMSD between two molecule conformations.
     
     Computes best RMSD by aligning mol1 to mol2. Note: mol1 is modified
@@ -339,7 +400,15 @@ def get_conf_RMS(mol1, mol2, c1, c2, heavy, max_matches_rmsd):
     if heavy:
         mol1 = RemoveHs(mol1)
         mol2 = RemoveHs(mol2)
-    
+
+    if threshold is not None:
+        try:
+            rms_fast = AlignMol(mol1, mol2, prbCid=c1, refCid=c2)
+            if rms_fast < float(threshold):
+                return rms_fast
+        except Exception:
+            pass
+
     return GetBestRMS(
         mol1, mol2, c1, c2, 
         maxMatches=max_matches_rmsd, 
@@ -356,12 +425,13 @@ def _get_argument_categories():
     bool_args = [
         "csearch", "cmin", "qprep", "qcorr", "qdescp",
         "heavyonly", "single_system", "cregen", "lowest_only",
-        "chk", "oldchk", "nodup_check", "robert", "debug", "pytest_testing"
+        "chk", "oldchk", "nodup_check", "robert", "debug", "pytest_testing",
+        "freq"
     ]
     
     list_args = [
         "files", "gen_atoms", "constraints_atoms", "constraints_dist",
-        "constraints_angle", "constraints_dihedral", "atom_types", "cartesians",
+        "constraints_angle", "constraints_dihedral", "freeze", "aromatic_int", "atom_types", "cartesians",
         "nmr_atoms", "nmr_slope", "nmr_intercept", "qdescp_atoms", "geom"
     ]
     
@@ -372,11 +442,10 @@ def _get_argument_categories():
     
     float_args = [
         "ewin_cmin", "ewin_csearch", "opt_fmax", "rms_threshold",
-        "energy_threshold", "initial_energy_threshold", "max_mol_wt",
+        "energy_threshold", "initial_energy_threshold", "pmi_threshold", "max_mol_wt",
         "dup_threshold", "ro_threshold", "amplitude_ifreq", "ifreq_cutoff",
         "s2_threshold", "vdwfrac", "covfrac", "bond_thres", "angle_thres",
-        "dihedral_thres", "crest_force", "qdescp_temp", "qdescp_acc",
-        "dbstep_r", "crest_nclust", "vbur_radius"
+        "dihedral_thres", "crest_force", "crest_nclust", "vbur_radius"
     ]
     
     return bool_args, list_args, int_args, float_args
@@ -455,7 +524,7 @@ def command_line_args():
         opts, _ = getopt.getopt(sys.argv[1:], "h", available_args)
     except getopt.GetoptError as err:
         print(err)
-        sys.exit()
+        sys.exit(1)
     
     # Process each argument
     for arg, value in opts:
@@ -470,9 +539,9 @@ def command_line_args():
             print(
                 f"o  AQME v {aqme_version} is installed correctly! "
                 f"For more information about the available options, see the documentation in "
-                f"https://github.com/jvalegre/aqme"
+                f"https://github.com/TheAlegreGroup/aqme"
             )
-            sys.exit()
+            sys.exit(0)
         
         # Process file arguments specially to handle wildcards
         elif arg_name.lower() == 'files':
@@ -535,28 +604,13 @@ def _setup_working_directory(self):
     # Get PATH for the files option
     self.files = get_files(self.files)
     
-    # Determine working directory
-    if not isinstance(self.files, list):
-        self.w_dir_main = os.path.dirname(self.files)
-    elif len(self.files) != 0:
-        self.w_dir_main = os.path.dirname(self.files[0])
-    else:
-        self.w_dir_main = os.getcwd()
-    
-    # Resolve working directory path
-    if (Path(f"{self.w_dir_main}").exists() 
-        and os.getcwd() not in f"{self.w_dir_main}"):
-        self.w_dir_main = Path(f"{os.getcwd()}/{self.w_dir_main}")
-    else:
-        self.w_dir_main = Path(self.w_dir_main)
+    # File paths are already absolute; an external input directory must never
+    # be prefixed with the current directory a second time.
+    self.w_dir_main = Path(self.files[0]).parent if self.files else Path.cwd()
     
     # Setup isomerization input path if needed
     if self.isom_type is not None:
-        if (Path(f"{self.isom_inputs}").exists() 
-            and os.getcwd() not in f"{self.isom_inputs}"):
-            self.isom_inputs = Path(f"{os.getcwd()}/{self.isom_inputs}")
-        else:
-            self.isom_inputs = Path(self.isom_inputs)
+        self.isom_inputs = Path(os.path.abspath(Path(self.isom_inputs).expanduser()))
     
     # Validate working directory exists
     if not self.w_dir_main.exists():
@@ -638,6 +692,27 @@ def _format_command_line_for_log(cmd_args):
     return cmd_print
 
 
+def runtime_metadata(args, module):
+    """Record versions and requested settings without importing ML backends."""
+    packages = {}
+    for package in ("rdkit", "numpy", "morfeus-ml", "tblite", "famex", "torch", "mace-torch"):
+        try:
+            packages[package] = version(package)
+        except PackageNotFoundError:
+            pass
+    keys = ("program", "nprocs", "seed", "sample", "auto_sample", "auto_cluster",
+            "ff", "ewin_csearch", "ewin_cmin", "energy_threshold", "rms_threshold",
+            "heavyonly", "opt_fmax", "opt_steps", "target")
+    return {
+        "aqme": aqme_version, "python": platform.python_version(), "platform": platform.platform(),
+        "module": module, "packages": packages,
+        "requested_options": {key: getattr(args, key, None) for key in keys},
+        "thread_environment": {key: os.environ.get(key) for key in
+                               ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")},
+        "descriptor_threads": 1 if module == "qdescp" else None,
+    }
+
+
 def _create_logger(self, aqme_module, logger_1, logger_2, txt_yaml, error_setup):
     """Create and initialize logger for the module.
     
@@ -675,7 +750,15 @@ def _create_logger(self, aqme_module, logger_1, logger_2, txt_yaml, error_setup)
         self.log = Logger(path_command / logger_1, logger_2, verbose=self.verbose)
     
     # Write header
-    self.log.write(f"AQME v {aqme_version} {time_run} \nCitation: {aqme_ref}\n")
+    if not is_nested_call():
+        metadata_path = self.initial_dir / f"{aqme_module.upper()}_reproducib.json"
+        with metadata_path.open("w", encoding="utf-8") as metadata_file:
+            json.dump(runtime_metadata(self, aqme_module), metadata_file,
+                      indent=2, sort_keys=True, default=str)
+            metadata_file.write("\n")
+        self.log.write(f"AQME v {aqme_version} {time_run} \nCitation: {aqme_ref}")
+        if aqme_module == "qdescp":
+            self.log.write(f"QDESCP is used for descriptor generation, please cite:\n{qdescp_ref}\n")
     
     # Log command line if used
     if self.command_line:
@@ -736,29 +819,48 @@ def load_variables(kwargs, aqme_module, create_dat=True):
         if error_setup:
             self.log.finalize()
             os.chdir(self.initial_dir)
-            sys.exit()
+            sys.exit(1)
     
+    try:
+        validate_input_stems(self.files)
+    except ValueError as exc:
+        if not create_dat:
+            raise
+        self.log.write(f"\nx  {exc}")
+        self.log.finalize()
+        sys.exit(1)
     return self
 
 
+def validate_input_stems(files):
+    """Reject inputs that would write the same output basename."""
+    seen = {}
+    for file in files:
+        key = Path(file).stem.casefold()
+        if key in seen:
+            raise ValueError(
+                f"Inputs {seen[key]} and {file} have the same output basename. "
+                "Rename them to unique basenames before running AQME together."
+            )
+        seen[key] = file
+
+
 def read_file(initial_dir, w_dir, file):
-    """Read file and return all lines.
-    
-    Changes to working directory, reads file, then returns to initial directory.
+    """Read lines without changing the process-wide working directory.
     
     Args:
-        initial_dir (Path): Directory to return to after reading
+        initial_dir (Path): Retained for compatibility; the current directory is unchanged
         w_dir (Path): Directory containing the file
         file (str): Filename to read
     
     Returns:
         list: Lines from the file (including newline characters)
     """
-    os.chdir(w_dir)
-    with open(file, "r") as outfile:
+    path = Path(file)
+    if not path.is_absolute():
+        path = Path(w_dir) / path
+    with path.open("r") as outfile:
         outlines = outfile.readlines()
-    os.chdir(initial_dir)
-    
     return outlines
 
 
@@ -845,29 +947,15 @@ def read_xyz_charge_mult(file):
             - charge_xyz (int): Molecular charge (default: 0)
             - mult_xyz (int): Spin multiplicity (default: 1)
     """
-    charge_xyz, mult_xyz = None, None
-    
-    with open(file, "r") as F:
-        lines = F.readlines()
-    
-    for line in lines:
-        for keyword in line.strip().split():
-            if keyword.lower().find("charge=") > -1:
-                charge_xyz = int(keyword.split("=")[1])
-            elif keyword.lower().find("mult=") > -1:
-                mult_xyz = int(keyword.split("=")[1])
-            
-            # Exit early if both found
-            if charge_xyz is not None and mult_xyz is not None:
-                break
-    
-    # Set defaults if not found
-    if charge_xyz is None:
-        charge_xyz = 0
-    if mult_xyz is None:
-        mult_xyz = 1
-    
-    return charge_xyz, mult_xyz
+    from aqme.charge import xyz_charge_mult
+    with open(file, "r") as handle:
+        handle.readline()
+        return xyz_charge_mult(handle.readline())
+
+
+def get_input_extension(input_file):
+    """Return the lowercase extension of *input_file* without the dot."""
+    return os.path.basename(Path(input_file)).split(".")[-1].lower()
 
 
 def _filter_mols_by_criteria(mols, low_check):
@@ -880,28 +968,30 @@ def _filter_mols_by_criteria(mols, low_check):
     Returns:
         list: Filtered molecule list
     """
-    if low_check == 'lowest_only':
-        return [mols[0]]
-    
-    elif isinstance(low_check, int):
-        # Return first N conformers
-        check_n = min(len(mols), low_check)
-        return [mols[i] for i in range(check_n)]
-    
-    elif isinstance(low_check, float):
-        # Return conformers within energy window (kcal/mol)
-        n_mols = []
-        for i in range(len(mols)):
-            energy_diff = abs(
-                float(mols[i].GetProp('Energy')) - 
-                float(mols[0].GetProp('Energy'))
-            )
-            if energy_diff < low_check:
-                n_mols.append(mols[i])
-        return n_mols
-    
-    else:
+    if low_check is None:
         return mols
+    valid_mols = [mol for mol in mols if mol is not None]
+    if not valid_mols:
+        return []
+    try:
+        energies = [float(mol.GetProp('Energy')) for mol in valid_mols]
+    except (KeyError, ValueError) as exc:
+        raise ValueError("Energy-based QPREP selection requires a finite Energy property on every SDF conformer.") from exc
+    if not all(math.isfinite(energy) for energy in energies):
+        raise ValueError("Energy-based QPREP selection requires finite Energy values.")
+    ranked = sorted(zip(energies, valid_mols), key=lambda item: item[0])
+    if low_check == 'lowest_only':
+        return [ranked[0][1]]
+    if isinstance(low_check, int):
+        if low_check < 1:
+            raise ValueError("lowest_n must be a positive integer.")
+        return [mol for _, mol in ranked[:low_check]]
+    if isinstance(low_check, float):
+        if not math.isfinite(low_check) or low_check <= 0:
+            raise ValueError("e_threshold_qprep must be finite and positive.")
+        minimum = ranked[0][0]
+        return [mol for energy, mol in ranked if energy - minimum < low_check]
+    return mols
 
 
 def _load_mols_for_qprep_cmin(input_file, low_check):
@@ -1053,10 +1143,9 @@ def _load_mols_for_csearch(input_file, args, keep_xyz):
         IDs = _generate_default_ids(input_file, len(suppl))
     
     # Determine charges
-    charges = _calculate_charges_from_mols(mols, args) if len(charges) == 0 else charges
-    
-    # Determine multiplicities
-    mults = _calculate_mults_from_mols(mols, args) if len(mults) == 0 else mults
+    from aqme.charge import resolve_charge_mult
+    states = [resolve_charge_mult(args.charge, args.mult, mol) for mol in mols]
+    charges, mults = ([state[index] for state in states] for index in (0, 1))
     
     return suppl, charges, mults, IDs
 
@@ -1098,65 +1187,137 @@ def mol_from_sdf_or_mol_or_mol2(input_file, module, args, low_check=None, keep_x
         return _load_mols_for_csearch(input_file, args, keep_xyz=keep_xyz)
 
 
-def load_sdf(input_file, keep_xyz=False):
-    """Load molecules from SDF file with error recovery.
-    
-    Attempts to load SDF file. If loading fails (e.g., from GaussView),
-    uses OpenBabel to repair the file. If that fails, converts via XYZ.
-    
+def expand_aromatic_constraints(aromatic_int, map_to_idx, log=None):
+    """Expand aromatic_int ring+metal groups into an xTB $constrain block string (force=0.1).
+
+    For each group [ring_a1, ..., ring_an, metal] (all atom map numbers):
+      - Distance: each ring atom to metal at the canonical M-C distance
+          5-ring (Cp): 2.10 Å  (ref: ferrocene Fe-C = 2.064 Å, CRC Handbook)
+          6-ring (arene): 2.15 Å (ref: bis(benzene)chromium Cr-C ≈ 2.14 Å)
+      - Angle: consecutive ring atom triplets at the ideal regular-polygon interior angle
+          5-ring: 108.0°  |  6-ring: 120.0°
+      - Dihedral: consecutive ring atom quartets at 0.0° (planarity)
+
+    Supported ring sizes: 5 and 6 only.
+    map_to_idx values must be 1-based xTB indices (as used in the qdescp path).
+
     Args:
-        input_file (str): Path to SDF file
-        keep_xyz (bool): Keep XYZ input
-    
+        aromatic_int (list): e.g. [[1,2,3,4,5,10]] — ring atoms then metal, all atom map numbers.
+        map_to_idx (dict): {map_num: xtb_idx} where xtb_idx is 1-based.
+        log: optional logger with a .write() method for error messages.
+
     Returns:
-        list: RDKit molecule objects with hydrogens preserved
+        str: Complete xTB constrain block, e.g.
+             "$constrain\\n    force constant=0.1\\n    distance: ...\\n$end\\n"
+             Returns "" if aromatic_int is empty.
+
+    Raises:
+        SystemExit: on unsupported ring size or missing atom map numbers.
     """
-    supplier = Chem.SDMolSupplier(input_file, removeHs=False)
-    mols = [mol for mol in supplier]
-    # IMPORTANT: release file handle
-    del supplier
-    
-    # Some software don't generate valid mol objects (e.g., GaussView)
-    if any(m is None for m in mols):
-        # Try repairing with OpenBabel
-        command_sdf = [
-            "obabel",
-            "-isdf",
-            f"{input_file}",
-            "-osdf",
-            f"-O{input_file}",
-        ]
-        subprocess.run(
-            command_sdf,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        
-        supplier = Chem.SDMolSupplier(input_file, removeHs=False)
-        mols = [mol for mol in supplier]
-        # IMPORTANT: release file handle
-        del supplier
-        
-        # Transform invalid SDF files created with GaussView
-        if any(m is None for m in mols):
-            xyz_file = input_file.replace('.sdf', '.xyz')
-            command_xyz = [
-                "obabel",
-                "-isdf",
-                f"{input_file}",
-                "-oxyz",
-                f"-O{xyz_file}",
-            ]
-            subprocess.run(
-                command_xyz,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            
-            mols = [Chem.rdmolfiles.MolFromXYZFile(xyz_file)]
-            if not keep_xyz:
-                os.remove(xyz_file)
-    
+    # Canonical M-C distances and ideal angles per ring size
+    _RING_PARAMS = {
+        5: {'dist': 2.10, 'angle': 108.0},
+        6: {'dist': 2.15, 'angle': 120.0},
+    }
+
+    constraint_lines = []
+
+    for group in aromatic_int:
+        group = [int(x) for x in group]
+        ring_maps = group[:-1]
+        metal_map = group[-1]
+        n_ring = len(ring_maps)
+
+        if n_ring not in _RING_PARAMS:
+            if log is not None:
+                log.write(
+                    f"\nx  aromatic_int: unsupported ring size {n_ring}. "
+                    "Only 5- and 6-membered rings are supported."
+                )
+            sys.exit(1)
+
+        missing = [m for m in ring_maps + [metal_map] if m not in map_to_idx]
+        if missing:
+            if log is not None:
+                log.write(
+                    f"\nx  aromatic_int: atom map numbers {missing} not found in the molecule. "
+                    f"Available map numbers: {sorted(map_to_idx.keys())}."
+                )
+            sys.exit(1)
+
+        ring_idx = [map_to_idx[m] for m in ring_maps]
+        metal_idx = map_to_idx[metal_map]
+        params = _RING_PARAMS[n_ring]
+
+        # Distance: each ring atom to metal
+        for ri in ring_idx:
+            constraint_lines.append(f"    distance: {ri}, {metal_idx}, {params['dist']}")
+
+        # Angle: consecutive ring atom triplets
+        for i in range(n_ring):
+            i0 = ring_idx[i % n_ring]
+            i1 = ring_idx[(i + 1) % n_ring]
+            i2 = ring_idx[(i + 2) % n_ring]
+            constraint_lines.append(f"    angle: {i0}, {i1}, {i2}, {params['angle']}")
+
+        # Dihedral: consecutive ring atom quartets (planarity)
+        for i in range(n_ring):
+            i0 = ring_idx[i % n_ring]
+            i1 = ring_idx[(i + 1) % n_ring]
+            i2 = ring_idx[(i + 2) % n_ring]
+            i3 = ring_idx[(i + 3) % n_ring]
+            constraint_lines.append(f"    dihedral: {i0}, {i1}, {i2}, {i3}, 0.0")
+
+    if not constraint_lines:
+        return ""
+
+    lines_str = "\n".join(constraint_lines)
+    return f"$constrain\n    force constant=0.1\n{lines_str}\n$end\n"
+
+
+def load_sdf(input_file, keep_xyz=False):
+    """Read an SDF, repairing temporary copies without changing the source.
+
+    If requested, an XYZ recovery file is kept beside the source under a
+    unique name. Existing SDF and XYZ files are never overwritten.
+    """
+    input_file = Path(input_file)
+
+    def read_mols(path):
+        supplier = Chem.SDMolSupplier(str(path), removeHs=False)
+        mols = list(supplier)
+        del supplier  # Release the file handle before temporary cleanup on Windows.
+        return mols
+
+    mols = read_mols(input_file)
+    if not any(mol is None for mol in mols):
+        return mols
+
+    with tempfile.TemporaryDirectory(prefix="aqme-sdf-recovery-") as temp_dir:
+        repaired = Path(temp_dir) / "repaired.sdf"
+        xyz_file = Path(temp_dir) / "recovered.xyz"
+        for output, fmt in [(repaired, "sdf"), (xyz_file, "xyz")]:
+            try:
+                subprocess.run(
+                    ["obabel", "-isdf", str(input_file), f"-o{fmt}", f"-O{output}"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=True,
+                )
+                if fmt == "sdf":
+                    recovered = read_mols(output)
+                else:
+                    recovered = [Chem.rdmolfiles.MolFromXYZFile(str(output))]
+            except (OSError, ValueError, subprocess.CalledProcessError):
+                continue
+            if recovered and all(mol is not None for mol in recovered):
+                if fmt == "xyz" and keep_xyz:
+                    with tempfile.NamedTemporaryFile(
+                        prefix=f"{input_file.stem}_recovered_", suffix=".xyz",
+                        dir=input_file.parent, delete=False,
+                    ) as kept:
+                        kept.write(xyz_file.read_bytes())
+                return recovered
     return mols
 
 
@@ -1195,8 +1356,8 @@ def check_files(self, module):
     if len(self.args.files) == 0:
         self.args.log.write(
             f'\nx  No files were found! In the "files" option, make sure that '
-            f'1) the PATH to the files is correct, 2) the PATH doesn\'t start with "/", '
-            f'and 3) you use quotation marks if you are using * (i.e. --files "{format_file}")'
+            f'the absolute or relative PATH is correct and wildcards are quoted '
+            f'(i.e. --files "{format_file}")'
         )
         no_file_found = True
     else:
@@ -1205,14 +1366,13 @@ def check_files(self, module):
                 no_file_found = True
                 self.args.log.write(
                     f'\nx  File {file} was not found! In the "files" option, '
-                    f'make sure that 1) the PATH to the files is correct and '
-                    f'2) the PATH doesn\'t start with "/".'
+                    f'make sure that the absolute or relative PATH is correct.'
                 )
                 break
     
     if no_file_found:
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
 
 
 def check_xtb(self):
@@ -1227,15 +1387,14 @@ def check_xtb(self):
         subprocess.run(
             ["xtb", "-h"], 
             stdout=subprocess.DEVNULL, 
-            stderr=subprocess.DEVNULL
-        )
-    except FileNotFoundError:
+            stderr=subprocess.DEVNULL, check=True)
+    except (OSError, subprocess.CalledProcessError):
         self.args.log.write(
             "x  xTB is not installed (CSEARCH-CREST and CMIN-xTB cannot be used)! "
             "You can install the program with 'conda install -y -c conda-forge xtb'"
         )
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
 
 
 def check_crest(self):
@@ -1250,16 +1409,81 @@ def check_crest(self):
         subprocess.run(
             ["crest", "-h"], 
             stdout=subprocess.DEVNULL, 
-            stderr=subprocess.DEVNULL
-        )
-    except FileNotFoundError:
+            stderr=subprocess.DEVNULL, check=True)
+    except (OSError, subprocess.CalledProcessError):
         self.args.log.write(
             "x  CREST is not installed (CSEARCH-CREST cannot be used)! "
             "You can install the program with 'conda install -y -c conda-forge crest'"
         )
         self.args.log.finalize()
-        sys.exit()
- 
+        sys.exit(1)
+
+
+MULTI_SMILES_HELP = (
+    "To use several SMILES columns at the same time, name all of them "
+    "SMILES_<name> (i.e. SMILES_1, SMILES_2, ... or SMILES_sub, SMILES_cat)."
+)
+
+
+def get_smiles_columns(columns):
+    """Classify the SMILES columns of a CSV header.
+
+    A CSV can contain either one plain SMILES column (called 'SMILES',
+    'smiles', 'Smiles', ...) or one or more SMILES_<name> columns, where
+    <name> is used as the suffix of the molecules/descriptors of that column.
+
+    Args:
+        columns (list): Column names of the CSV (preferably read directly
+            from the header, since pandas renames literal duplicates to
+            'SMILES.1')
+
+    Returns:
+        tuple: (plain_col, suffixed_cols), where plain_col is the name of the
+            plain SMILES column (or None) and suffixed_cols is a list of
+            (column_name, suffix) tuples in the order of the CSV
+
+    Raises:
+        ValueError: If the SMILES columns cannot be handled unambiguously
+    """
+    plain_cols, suffixed_cols = [], []
+    for col in columns:
+        col_clean = str(col).strip()
+        if re.fullmatch(r"smiles(\.\d+)?", col_clean.lower()):
+            plain_cols.append(col)
+        elif col_clean.lower().startswith("smiles_") and len(col_clean) > len("smiles_"):
+            suffixed_cols.append((col, col_clean[len("smiles_"):]))
+
+    if len(plain_cols) > 1:
+        raise ValueError(
+            f"More than one SMILES column was found ({', '.join(map(str, plain_cols))})! "
+            f"{MULTI_SMILES_HELP}"
+        )
+    if plain_cols and suffixed_cols:
+        found = ", ".join(map(str, plain_cols + [col for col, _ in suffixed_cols]))
+        raise ValueError(
+            f"Several SMILES columns were found ({found}) and one of them is a plain "
+            f"SMILES column ('SMILES', 'smiles', ...). Several SMILES columns cannot be "
+            f"used together with a plain SMILES column. {MULTI_SMILES_HELP}"
+        )
+
+    seen_suffixes = {}
+    for col, suffix in suffixed_cols:
+        if suffix.lower() in seen_suffixes:
+            raise ValueError(
+                f"The SMILES columns {seen_suffixes[suffix.lower()]} and {col} use the "
+                f"same name after 'SMILES_'! Please use a different name for each "
+                f"SMILES column. {MULTI_SMILES_HELP}"
+            )
+        seen_suffixes[suffix.lower()] = col
+
+    return (plain_cols[0] if plain_cols else None), suffixed_cols
+
+
+def read_csv_header(csv_path):
+    """Return the raw header of a CSV (without pandas renaming duplicates)."""
+    with open(csv_path, newline="", encoding="utf-8-sig") as csv_file:
+        return next(csv.reader(csv_file), [])
+
 
 def get_files(value):
     """Process and expand file path specifications.
@@ -1273,35 +1497,36 @@ def get_files(value):
     Returns:
         list: Expanded list of absolute file paths
     """
-    # Parse string to list if needed
-    if not isinstance(value, list):
-        value = value.replace('[', ']').replace(',', ']').split(']')
-        while '' in value:
-            value.remove('')
-    
-    new_value = []
-    for val in value:
-        if not isinstance(val, Path):
-            # Add current directory to relative paths
-            if Path(f"{val}").exists() and os.getcwd() not in f"{val}":
-                new_value.append(f"{os.getcwd()}/{val}")
-            
-            # Expand wildcards
-            elif '*' in val:
-                if os.getcwd() not in f"{val}":
-                    list_of_val = glob.glob(f"{os.getcwd()}/{val}")
-                else:
-                    list_of_val = glob.glob(val)
-                
-                for ele in list_of_val:
-                    new_value.append(ele)
-            
-            else:
-                new_value.append(val)
+    if value is None:
+        return []
+    if isinstance(value, (str, os.PathLike)):
+        text = os.fspath(value)
+        if not text.strip():
+            return []
+        stripped = text.strip()
+        if stripped.startswith('[') and stripped.endswith(']') and not Path(text).exists():
+            try:
+                value = ast.literal_eval(stripped)
+            except (ValueError, SyntaxError):
+                # Retain the legacy unquoted [file1,file2] input form.
+                value = [item.strip().strip("'\"") for item in stripped[1:-1].split(',') if item.strip()]
         else:
-            new_value.append(val.as_posix())
-    
-    return new_value
+            value = [text]
+
+    paths, seen = [], set()
+    for entry in value:
+        path = Path(entry).expanduser()
+        if not path.is_absolute():
+            path = Path.cwd() / path
+        matches = [path] if path.exists() or not glob.has_magic(str(path)) else sorted(glob.glob(str(path)))
+        for match in matches:
+            # abspath normalizes dots without changing a symlink's filename.
+            absolute = Path(os.path.abspath(match)).as_posix()
+            key = os.path.normcase(absolute)
+            if key not in seen:
+                paths.append(absolute)
+                seen.add(key)
+    return paths
 
 
 def _check_openbabel(self):
@@ -1315,15 +1540,14 @@ def _check_openbabel(self):
         subprocess.run(
             command_run_1, 
             stdout=subprocess.DEVNULL, 
-            stderr=subprocess.DEVNULL
-        )
-    except FileNotFoundError:
+            stderr=subprocess.DEVNULL, check=True)
+    except (OSError, subprocess.CalledProcessError):
         self.args.log.write(
             f"x  Open Babel is not installed! You can install the program with "
             f"'conda install -y -c conda-forge openbabel={obabel_version}'"
         )
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
 
 
 def _check_rdkit(self):
@@ -1340,7 +1564,7 @@ def _check_rdkit(self):
             "'pip install rdkit' or 'conda install -y -c conda-forge rdkit'"
         )
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
 
 
 def _check_xtb_crest(self):
@@ -1355,20 +1579,19 @@ def _check_xtb_crest(self):
         subprocess.run(
             command_run_1, 
             stdout=subprocess.DEVNULL, 
-            stderr=subprocess.DEVNULL
-        )
-    except FileNotFoundError:
+            stderr=subprocess.DEVNULL, check=True)
+    except (OSError, subprocess.CalledProcessError):
         self.args.log.write(
             f"x  xTB is not installed! You can install the program with "
-            f"'conda install -y -c conda-forge xtb={xtb_version}'"
+            f"'conda install -y --override-channels -c conda-forge xtb={xtb_version}'"
         )
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
     
     # Check xTB version
     _ = check_version(
         self, 'xTB', 'xtb version', xtb_version, 3,
-        f'conda install -y -c conda-forge xtb={xtb_version}'
+        f'conda install -y --override-channels -c conda-forge xtb={xtb_version}'
     )
     
     # Check CREST if needed
@@ -1378,15 +1601,14 @@ def _check_xtb_crest(self):
             subprocess.run(
                 command_run_1, 
                 stdout=subprocess.DEVNULL, 
-                stderr=subprocess.DEVNULL
-            )
-        except FileNotFoundError:
+                stderr=subprocess.DEVNULL, check=True)
+        except (OSError, subprocess.CalledProcessError):
             self.args.log.write(
                 f"x  CREST is not installed! You can install the program with "
                 f"'conda install -y -c conda-forge crest={crest_version}'"
             )
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
         
         # Check CREST version
         _ = check_version(
@@ -1412,7 +1634,7 @@ def _check_ani_dependencies(self):
             "'pip install torch torchvision torchani'"
         )
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
     
     # Check ASE
     try:
@@ -1424,7 +1646,7 @@ def _check_ani_dependencies(self):
             "'pip install ase' or 'conda install -y -c conda-forge ase'"
         )
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
     
     # Check torchani
     try:
@@ -1435,7 +1657,7 @@ def _check_ani_dependencies(self):
             "'pip install torchani'"
         )
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
 
 
 def check_dependencies(self):
@@ -1472,27 +1694,26 @@ def check_version(self, program, version_line, target_version, n_split, install_
         n_split (int): Index of version number in split line
         install_cmd (str): Command to install correct version
     """
-    file_txt = self.args.initial_dir.joinpath(f'{program.lower()}_internal_test.txt')
     version_found = '0.0.0'
-
+    
     # Run version command
-    command_run_1 = [program.lower(), "--version", '>', f'{file_txt}']
-    run_command(command_run_1, f'{file_txt}', cwd=self.args.initial_dir)
-    subprocess.run(command_run_1, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        result = subprocess.run(
+            [program.lower(), "--version"], cwd=self.args.initial_dir,
+            capture_output=True, text=True, check=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as exc:
+        self.args.log.write(f"\nx  Could not run {program} --version: {exc}. Install with: {install_cmd}")
+        self.args.log.finalize()
+        sys.exit(1)
     
     # Parse version from output
-    with open(file_txt, 'r') as datfile:
-        lines = datfile.readlines()
-        for _, line in enumerate(lines):
-            if version_line in line:
-                if program.lower() == 'crest':
-                    version_found = line.split()[n_split].split(',')[0]
-                else:
-                    version_found = line.split()[n_split]
-                break
-    
-    if os.path.exists(file_txt):
-        os.remove(file_txt)
+    for line in (result.stdout + result.stderr).splitlines():
+        if version_line in line and len(line.split()) > n_split:
+            match = re.match(r'\d+\.\d+(?:\.\d+)?', line.split()[n_split])
+            if match:
+                version_found = match.group()
+            break
     
     # Check version compatibility
     lower_version = True
@@ -1504,7 +1725,7 @@ def check_version(self, program, version_line, target_version, n_split, install_
             lower_version = False
         
         # For X.Y.Z versions: allow up to 4 patch versions ahead
-        if (len(target_version.split('.')) == 3 and
+        if (len(target_version.split('.')) == 3 and len(version_found.split('.')) == 3 and
             int(version_found.split('.')[1]) == int(target_version.split('.')[1]) and
             int(version_found.split('.')[2]) >= int(target_version.split('.')[2]) and
             int(version_found.split('.')[2]) < int(target_version.split('.')[2]) + 5):
@@ -1521,7 +1742,7 @@ def check_version(self, program, version_line, target_version, n_split, install_
             f"You can adjust the version with '{install_cmd}'"
         )
         self.args.log.finalize()
-        sys.exit()
+        sys.exit(1)
 
 
 def blocking_wrapper(func, *args, **kwargs):
@@ -1532,8 +1753,8 @@ def blocking_wrapper(func, *args, **kwargs):
     
     Args:
         func (callable): Function to execute
-        *args: Positional arguments for func
-        **kwargs: Keyword arguments for func
+        args: Positional arguments for func
+        kwargs: Keyword arguments for func
     
     Returns:
         Return value from func (after waiting for any Popen objects)
@@ -1543,6 +1764,8 @@ def blocking_wrapper(func, *args, **kwargs):
     # If result is a list of Popen objects, wait on them
     if isinstance(result, list) and all(hasattr(p, 'wait') for p in result):
         for p in result:
-            p.wait()
+            returncode = p.wait()
+            if returncode != 0:
+                raise subprocess.CalledProcessError(returncode, getattr(p, 'args', 'subprocess'))
     
     return result

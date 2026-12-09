@@ -130,7 +130,7 @@ class qcorr:
         if file_ext not in ['log', 'out', 'json']:
             self.args.log.write(f"\nx  The format used ({file_ext}) is not compatible with QCORR! Formats accepted: log, out, json")
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
 
     def qcorr_processing(self):
         """
@@ -149,7 +149,7 @@ class qcorr:
 
         # analyze files
         for file in sorted(self.args.files):
-            file_name = os.path.basename(Path(file)).split(".")[0]
+            file_name = Path(file).stem
             destination_success_json = self._process_single_file(
                 file, file_name, file_terms, duplicate_data, destination_success_json
             )
@@ -253,7 +253,8 @@ class qcorr:
         destination_json = destination.joinpath("json_files/")
         move_file(destination_json, self.args.w_dir_main, file_name + ".json")
 
-        if errortype == "none":
+        if termination == "normal" and errortype == "none":
+            self._record_accepted_calculation(duplicate_data, cclib_data, file_name)
             destination_success_json = destination_json
 
         return destination_success_json
@@ -401,7 +402,7 @@ class qcorr:
 
     def _detect_basis_scf_errors(self, outlines, termination, errortype, cclib_data):
         """Detect basis set incompatibilities and SCF errors from output file"""
-        for i in reversed(range(len(outlines) - 15, len(outlines))):
+        for i in reversed(range(max(0, len(outlines) - 15), len(outlines))):
             if (
                 outlines[i].find("Normal termination") > -1
                 and errortype != "no_freq"
@@ -413,8 +414,8 @@ class qcorr:
                 ] = "SP calculation"
                 break
             elif (
-                outlines[i - 1].find("Atomic number out of range") > -1
-                or outlines[i - 1].find("basis sets are only available") > -1
+                "Atomic number out of range" in outlines[i]
+                or "basis sets are only available" in outlines[i]
             ):
                 errortype = "atomicbasiserror"
                 break
@@ -464,15 +465,15 @@ class qcorr:
         dup_off = None
 
         if errortype == "none":
-            errortype, dup_off = self._check_for_duplicates(
-                duplicate_data, cclib_data, errortype, file_name
-            )
-
-        if errortype == "none":
             errortype = self._analyze_imaginary_frequencies(
                 duplicate_data, cclib_data, atom_types, file_name, cartesians
             )
             errortype = self._detect_freq_convergence_issues(cclib_data, errortype)
+
+        if errortype == "none":
+            errortype, dup_off = self._check_for_duplicates(
+                duplicate_data, cclib_data, errortype, file_name
+            )
 
         if errortype in ["extra_imag_freq", "freq_no_conv", "linear_mol_wrong"]:
             cartesians, cclib_data = self._apply_frequency_fixes(
@@ -483,14 +484,19 @@ class qcorr:
 
     def _load_previous_success_data(self, duplicate_data, errortype):
         """Load previous successful results to check for duplicates"""
+        if getattr(self, '_loaded_previous_reference_data', None) is duplicate_data:
+            return duplicate_data
         if self.args.resume_qcorr:
             destination_json = self.args.w_dir_main.joinpath("../../../success/json_files/")
         else:
             destination_json = self.args.w_dir_main.joinpath("success/json_files/")
 
         if os.path.exists(destination_json):
-            previous_success = glob.glob(f"{destination_json}/*.json")
+            previous_success = sorted(glob.glob(f"{destination_json}/*.json"))
+            known_files = {Path(file).stem for file in duplicate_data["File"]}
             for previous_json in previous_success:
+                if Path(previous_json).stem in known_files:
+                    continue
                 with open(previous_json) as json_file:
                     cclib_data_json = json.load(json_file)
                 E_json, H_json, G_json, ro_json, _ = get_cclib_params(cclib_data_json, errortype)
@@ -499,7 +505,9 @@ class qcorr:
                 duplicate_data["Enthalpies"].append(H_json)
                 duplicate_data["Gibbs"].append(G_json)
                 duplicate_data["RO_constant"].append(ro_json)
+                known_files.add(Path(previous_json).stem)
 
+        self._loaded_previous_reference_data = duplicate_data
         return duplicate_data
 
     def _check_for_duplicates(self, duplicate_data, cclib_data, errortype, file_name):
@@ -526,27 +534,23 @@ class qcorr:
                         dup_off = duplicate_data["File"][i]
                         break
 
-        # Store this calculation's data only if it's not a duplicate
-        # (moved outside to be called from analyze_imaginary_frequencies)
         return errortype, dup_off
+
+    def _record_accepted_calculation(self, duplicate_data, cclib_data, file_name):
+        """Register a reference only after all checks and output handling pass."""
+        E, H, G, rotational, _ = get_cclib_params(cclib_data, "none")
+        for key, value in zip(
+            ["File", "Energies", "Enthalpies", "Gibbs", "RO_constant"],
+            [file_name, E, H, G, rotational],
+        ):
+            duplicate_data[key].append(value)
 
     def _analyze_imaginary_frequencies(self, duplicate_data, cclib_data, atom_types, file_name, cartesians):
         """Analyze imaginary frequencies and detect issues"""
-        # First, get and store the current calculation's energies
-        E_dup, H_dup, G_dup, ro_dup, errortype = get_cclib_params(cclib_data, "none")
-        duplicate_data["File"].append(file_name)
-        duplicate_data["Energies"].append(E_dup)
-        duplicate_data["Enthalpies"].append(H_dup)
-        duplicate_data["Gibbs"].append(G_dup)
-        duplicate_data["RO_constant"].append(ro_dup)
+        errortype = "none"
 
         # Count imaginary frequencies
-        initial_ifreqs = 0
-        for freq in cclib_data["vibfreqs"]:
-            if float(freq) < 0 and abs(float(freq)) > abs(
-                float(self.args.ifreq_cutoff)
-            ):
-                initial_ifreqs += 1
+        initial_ifreqs = len(self._significant_imaginary_modes(cclib_data))
 
         # exclude TS imag frequency
         if (
@@ -720,7 +724,7 @@ class qcorr:
         if not self._validate_isom_directory():
             os.chdir(self.args.initial_dir)
             self.args.log.finalize()
-            sys.exit()
+            sys.exit(1)
 
         try:
             atoms_com, coords_com = self._load_initial_structure(file)
@@ -752,7 +756,7 @@ class qcorr:
 
         if len(self.args.isom_type.split(".")) == 1:
             atoms_and_coords, _, _ = get_info_input(
-                f'{os.path.basename(Path(file)).split(".")[0]}.{self.args.isom_type}'
+                f'{Path(file).stem}.{self.args.isom_type}'
             )
         elif self.args.isom_type.split(".")[1] != "csv":
             init_csv = pd.read_csv(self.args.isom_type)
@@ -833,11 +837,11 @@ class qcorr:
                     if '' in [self.args.bs_gen, self.args.bs_nogen]:
                         self.args.log.write("x  WARNING! You are using gen(ECP) but you are not specifying two basis sets. Please, add them with the bs_gen and bs_nogen options.")
                         self.args.log.finalize()
-                        sys.exit()
+                        sys.exit(1)
                     elif len(self.args.gen_atoms) == 0:
                         self.args.log.write("x  WARNING! You are using gen(ECP) but you are not specifying the atoms included for gen(ECP). Please, add them with the gen_atoms option.")
                         self.args.log.finalize()
-                        sys.exit()
+                        sys.exit(1)
 
     def _determine_output_destination(self):
         """Determine destination folder for fixed QM input files"""
@@ -856,8 +860,8 @@ class qcorr:
             destination=destination_fix,
             w_dir_main=self.args.w_dir_main,
             files=os.path.basename(file),
-            charge=cclib_data["charge"],
-            mult=cclib_data["mult"],
+            charge=self.args.charge if self.args.charge is not None else cclib_data["charge"],
+            mult=self.args.mult if self.args.mult is not None else cclib_data["mult"],
             program=program,
             atom_types=atom_types,
             cartesians=cartesians,
@@ -887,7 +891,7 @@ class qcorr:
                 # Convert to dictionary
                 cclib_data = cclib_data.__dict__.copy()
 
-        except ValueError:
+        except (ValueError, IndexError, AttributeError, StopIteration):
             termination = "other"
             errortype = "no_data"
 
@@ -898,6 +902,9 @@ class qcorr:
         # add parameters that might be missing from cclib (depends on the version)
         if errortype != "no_data":
             cclib_data = get_json_data(self, file, cclib_data)
+            metadata = cclib_data.get("metadata", {})
+            if not metadata.get("QM program") or not metadata.get("keywords line"):
+                termination, errortype = "other", "no_data"
 
         # this is just a "dirty hack" until cclib is updated to be compatible for print mini in ORCA
         if hasattr(cclib_data, "metadata"):
@@ -909,6 +916,14 @@ class qcorr:
             self.args.log.write(f"x  Potential cclib compatibility problem or no data found for file {file_name} (Termination = {termination}, Error type = {errortype})")
 
         return termination, errortype, cclib_data, file
+
+    def _significant_imaginary_modes(self, cclib_data):
+        """Use the same strict cutoff for diagnosis and geometry corrections."""
+        cutoff = abs(float(self.args.ifreq_cutoff))
+        return [
+            mode for mode, freq in enumerate(cclib_data["vibfreqs"])
+            if float(freq) < -cutoff
+        ]
 
     def fix_imag_freqs(self, cclib_data, cartesians):
         """
@@ -927,30 +942,19 @@ class qcorr:
             New set of cartesian coordinates generated after displacing the original coordinates along the normal modes of the corresponding imaginary frequencies
         """
 
-        shift = []
+        modes = self._significant_imaginary_modes(cclib_data)
+        if cclib_data["metadata"]["ground or transition state"] == "transition_state" and modes:
+            # Keep the reaction mode even if the input modes are not sorted.
+            reaction_mode = min(modes, key=lambda mode: float(cclib_data["vibfreqs"][mode]))
+            modes.remove(reaction_mode)
 
-        # could get rid of atomic units here, if zpe_rat definition is changed
-        for mode, _ in enumerate(cclib_data["vibfreqs"]):
-            # moves along all imaginary freqs (ignoring the TS imag freq, assumed to be the most negative freq)
-            if (
-                mode == 0
-                and cclib_data["metadata"]["ground or transition state"]
-                == "transition_state"
-            ):
-                shift.append(0.0)
-            else:
-                if cclib_data["vibfreqs"][mode] < 0.0:
-                    shift.append(float(self.args.amplitude_ifreq))
-                else:
-                    shift.append(0.0)
-
-            # The starting geometry is displaced along each normal mode according to the random shift
+        for mode in modes:
             for atom in range(0, cclib_data["natom"]):
                 for coord in range(0, 3):
                     cartesians[atom][coord] = (
                         cartesians[atom][coord]
                         + cclib_data["vibdisps"][mode][atom][coord]
-                        * shift[mode]
+                        * float(self.args.amplitude_ifreq)
                     )
 
         return cartesians

@@ -27,7 +27,7 @@ Next we list all the files that contain the geometries
 
 .. code:: python
 
-    log_files = [str(filepath for filepath in Path('log_files').glob('/*.log')]
+    log_files = [str(filepath) for filepath in Path('log_files').glob('*.log')]
 
 We now are going to create a list with the different calculations that we want 
 to use. 

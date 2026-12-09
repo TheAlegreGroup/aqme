@@ -35,7 +35,7 @@ generated
     sdf_path = w_dir_main/'Pd_sdf_files'
 
 Finally we proceed to the conformational search using the smiles string of the 
-molecule. 
+molecule. CSEARCH uses RDKit by default, so ``program='rdkit'`` is optional.
 
 .. code:: python
 
@@ -43,7 +43,6 @@ molecule.
     csearch(destination=sdf_path,
             smi=smiles,
             name='Pd_complex',
-            program='rdkit',
             charge=-1,              # charge
             mult=1,                      # multiplicity   
             complex_type='squareplanar') # Template geometry to use

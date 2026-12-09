@@ -42,7 +42,7 @@ Next we list all the files whose gaussian input we want.
 
 .. code:: python
 
-    sdf_files = [str(filepath) for filepath in Path('sdf_files').glob('*.sdf'))]
+    sdf_files = [str(filepath) for filepath in Path('sdf_files').glob('*.sdf')]
 
 Now we proceed to generate the gaussian input files. 
 
@@ -170,4 +170,3 @@ following contents:
 .. literalinclude:: ../../chemfiles/ethane_nbo.com
 
 .. highlight:: default
-   

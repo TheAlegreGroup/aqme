@@ -7,6 +7,7 @@
 import os
 from os import path
 import glob
+import json
 import pytest
 import shutil
 import subprocess
@@ -683,7 +684,11 @@ def test_QCORR_analysis(init_folder, file, command_line, target_folder, restore_
 
             assert "AQME v" in outlines[0]
             assert "Citation: AQME v" in outlines[1]
-            assert "o  Analyzing output files in" in outlines[3]
+            assert any("o  Analyzing output files in" in line for line in outlines)
+            assert not any("Reproducibility settings:" in line for line in outlines)
+            metadata = json.loads((Path(path_main) / "QCORR_reproducib.json").read_text())
+            assert metadata["module"] == "qcorr"
+            assert metadata["aqme"] and metadata["requested_options"]
             assert (
                 "Basis_set_error1.log: Termination = other, Error type = atomicbasiserror\n"
                 in outlines
@@ -922,7 +927,11 @@ def test_QCORR_analysis(init_folder, file, command_line, target_folder, restore_
         outlines = outfile.readlines()
         outfile.close()
 
-        assert "Command line used in AQME: python -m aqme --qcorr" in outlines[3]
+        assert any("Command line used in AQME: python -m aqme --qcorr" in line for line in outlines)
+        assert not any("Reproducibility settings:" in line for line in outlines)
+        metadata = json.loads((Path(path_main) / "QCORR_reproducib.json").read_text())
+        assert metadata["module"] == "qcorr"
+        assert metadata["aqme"] and metadata["requested_options"]
 
     # leave the folders as they were initially to run a different batch of tests
     elif restore_folder:
