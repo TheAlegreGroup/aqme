@@ -358,7 +358,8 @@ def prepare_csv_files(args, csearch_file):
                     # Only add unique generation jobs. Different charge,
                     # multiplicity, constraints, template settings or sample
                     # values must produce independent conformer jobs.
-                    if dedup_key not in unique_mol_configs:
+                    # CMIN disables deduplication to retain every named CSV row.
+                    if args.nodup_check or dedup_key not in unique_mol_configs:
                         job_inputs.append(mol_config)
                         unique_mol_configs.add(dedup_key)
                     else:
@@ -450,7 +451,8 @@ def generate_mol_from_csv(args, csv_smiles, index, column_index):
     charge = args.charge if args.charge is not None else get_csv_value("charge", None)
     mult = args.mult if args.mult is not None else get_csv_value("mult", None)
     complex_type = get_csv_value("complex_type", complex_type)
-    sample = get_csv_value("sample", sample)
+    # pandas scalar integers cannot be passed to RDKit's C++ embedding API.
+    sample = integer_index(get_csv_value("sample", sample), name="sample", minimum=1)
 
     # Get and process constraint values
     constraints_atoms = csv_2_list(get_csv_value("constraints_atoms", constraints_atoms))

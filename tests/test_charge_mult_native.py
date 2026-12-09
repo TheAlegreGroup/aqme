@@ -83,7 +83,7 @@ def test_real_cli_cmin_override_is_kept_by_qprep(tmp_path, monkeypatch, mapped):
                               '--program','xtb','--charge','1','--mult','2','--nprocs','1',
                               '--auto_cluster','False'],cwd=tmp_path,capture_output=True,text=True)
     assert process.returncode == 0, process.stdout + process.stderr
-    optimized = tmp_path / 'CMIN/dihydrogen.sdf'
+    optimized = tmp_path / 'CMIN/dihydrogen_xtb.sdf'
     for record in load_sdf(optimized):
         assert resolve_charge_mult(mol=record) == (1,2)
     app = qprep(files=str(optimized), program='gaussian',qm_input='HF STO-3G',

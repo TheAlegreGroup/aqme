@@ -144,7 +144,7 @@ from aqme.qdescp_utils import (
     validate_atom_mapping_consistency,
     apply_atom_map_to_mol,
 )
-from aqme.cmin import cmin as CMIN
+from aqme.cmin import cmin as CMIN, cmin_output_name
 from aqme.charge import resolve_charge_mult, store_charge_mult, write_xyz_with_state, annotate_xyz_state
 from aqme.atom_indices import (
     align_conformer_atoms, refresh_atom_map_metadata, validate_geometry_order, write_mapped_sdf,
@@ -1185,7 +1185,8 @@ class qdescp:
 
         optimized_files = []
         for source_file in qdescp_files:
-            optimized_file = cmin_destination / f"{Path(source_file).stem}{self.args.output}"
+            optimized_name = cmin_output_name(Path(source_file).stem, cmin_kwargs["program"])
+            optimized_file = cmin_destination / f"{optimized_name}{self.args.output}"
             if optimized_file.exists():
                 try:
                     optimized_mols = load_sdf(str(optimized_file))

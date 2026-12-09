@@ -6,14 +6,26 @@ General
 +++++++
 
    files : str or list of str, default=None
-     Input files. Formats accepted: SDF and XYZ (converted with Open Babel).
+     Input files. Formats accepted: SDF, XYZ (converted with Open Babel), or CSV.
      Lists can also be used
      (i.e. [FILE1.sdf, FILE2.sdf] or \*.sdf).
+   smi : str, default=None
+     SMILES to generate conformers with RDKit/CSEARCH before minimization.
+     Requires name. CSEARCH sampling options are accepted without a sample cap.
+   name : str, default=None
+     Molecule name for smi input.
+   input : str, default=''
+     CSV with SMILES and code_name columns, plus optional CSEARCH settings
+     (charge, mult, sample, constraints, complex_type, geom). CSV input is also
+     accepted through files or csv_name. Generated SDF files are saved in a
+     fresh CSEARCH folder next to the CMIN destination.
    program : str, default=xtb
      Geometry optimization backend. xTB uses TBLITE directly through ASE;
      machine-learning backends use FAMEX.
      Current options: 'xtb', 'tblite', 'aimnet2', 'mace', 'orb', 'so3lr', 'uma'.
      The 'xtb' and 'tblite' options use GFN2-xTB.
+     Output filenames and SDF names append the requested method to the input
+     stem (e.g. NAME_rdkit_xtb.sdf or NAME_crest_mace.sdf).
    w_dir_main : str, default=os.getcwd()
      Working directory
    destination : str, default=None
@@ -78,6 +90,7 @@ import shutil
 import tempfile
 import subprocess
 import multiprocessing
+from copy import copy
 from importlib import import_module
 import numpy as np
 from pathlib import Path
@@ -96,8 +109,15 @@ from aqme.utils import (
     is_nested_call,
     run_with_log_buffer,
     emit_task_log,
+    nested_call,
+    get_smiles_columns,
+    read_csv_header,
 )
-from aqme.csearch.utils import _translate_constraint_indices
+from aqme.argument_parser import var_dict
+from aqme.csearch import csearch as CSEARCH
+from aqme.csearch.utils import (
+    _translate_constraint_indices, generate_mol_from_csv, prepare_direct_smi,
+)
 from aqme.charge import resolve_charge_mult, store_charge_mult, xyz_frame_states
 from aqme.atom_indices import (
     atom_map_to_index, integer_index, refresh_atom_map_metadata, write_mapped_sdf,
@@ -179,6 +199,11 @@ def normalize_cmin_backend(args):
 
     args.program = backend
     return args
+
+
+def cmin_output_name(name, program):
+    """Append the requested method, preserving xTB's public name over its alias."""
+    return f"{name}_{str(program or 'xtb').lower()}"
 
 
 def _build_ase_atoms(mol, charge, mult):
@@ -317,10 +342,15 @@ class cmin:
         self.success = True
 
         self.args = load_variables(kwargs, "cmin")
+        # Keep the requested method before xtb is normalized to tblite internally.
+        self._output_program = self.args.program or "xtb"
         self._validate_target()
 
         # Validate backend choice
         self._validate_program()
+
+        self._csearch_file_options = {}
+        self.args.files = self._prepare_smiles_inputs()
 
         # Check we have input files
         if not self.args.files:
@@ -347,12 +377,27 @@ class cmin:
 
         for sdf_file in self.args.files:
             self.mols, self.name = self._load_sdf(sdf_file)
-            self.name = add_prefix_suffix(self.name, self.args)
+            self.name = add_prefix_suffix(
+                cmin_output_name(self.name, self._output_program), self.args
+            )
+            for index, mol in enumerate(self.mols, start=1):
+                if mol is not None:
+                    mol.SetProp("_Name", f"{self.name} {index}")
             self.args.log.write(f"\n\n   ----- {self.name} -----")
 
             self._setup_output_directories()
-            if self.compute_cmin(sdf_file) is False:
-                self.success = False
+            # Apply CSV row settings before preparing conformer tasks. Each
+            # executor is joined before restoring options or starting a new row.
+            row_options = self._csearch_file_options.get(str(sdf_file), {})
+            previous = {key: getattr(self.args, key) for key in row_options}
+            try:
+                for key, value in row_options.items():
+                    setattr(self.args, key, value)
+                if self.compute_cmin(sdf_file) is False:
+                    self.success = False
+            finally:
+                for key, value in previous.items():
+                    setattr(self.args, key, value)
 
             bar.next()
 
@@ -502,6 +547,122 @@ class cmin:
     # ------------------------------------------------------------------
     # I/O helpers
     # ------------------------------------------------------------------
+
+    def _input_error(self, message):
+        self.args.log.write(f"\nx  {message}")
+        self.args.log.finalize()
+        sys.exit(1)
+
+    def _prepare_smiles_inputs(self):
+        """Resolve one SMILES/CSV source, or retain existing geometry inputs."""
+        csv_files = [file for file in self.args.files if Path(file).suffix.lower() == ".csv"]
+        sources = [value for value in (self.args.smi, self.args.input, self.args.csv_name)
+                   if value not in (None, "")]
+        if self.args.files:
+            sources.append(self.args.files)
+        if len(sources) > 1:
+            self._input_error("Use only one input source: smi, input, csv_name, or files.")
+        if self.args.smi is not None:
+            return self.initial_csearch_run()
+        csv_input = self.args.input or self.args.csv_name
+        if csv_files:
+            if len(self.args.files) != 1:
+                self._input_error("Provide one CSV at a time, without SDF/XYZ files.")
+            csv_input = csv_files[0]
+        if csv_input:
+            csv_input = Path(csv_input).expanduser().resolve()
+            if csv_input.suffix.lower() != ".csv" or not csv_input.is_file():
+                self._input_error(f"Provide an existing CSV with SMILES and code_name columns: {csv_input}")
+            return self.initial_csearch_run(csv_input)
+        return self.args.files
+
+    def initial_csearch_run(self, csv_input=None):
+        """Finish RDKit conformer generation before starting CMIN workers.
+
+        Keep every CSV name, including repeated SMILES, so atom maps and
+        per-row constraints are generated independently. Only SDFs from this
+        invocation are handed to CMIN; previous CSEARCH results are excluded.
+        """
+        generation_args = copy(self.args)
+        # CMIN adds these once to the generated SDF stem, as for geometry input.
+        generation_args.prefix = generation_args.suffix = ""
+        if csv_input is None:
+            jobs = prepare_direct_smi(generation_args)
+        else:
+            import pandas as pd
+
+            try:
+                plain, suffixed = get_smiles_columns(read_csv_header(csv_input))
+                frame = pd.read_csv(csv_input)
+                if "code_name" not in frame.columns or not (plain or suffixed):
+                    raise ValueError("The CSV must contain code_name and SMILES (or SMILES_<name>) columns.")
+                if frame.empty or frame["code_name"].isna().any():
+                    raise ValueError("The CSV must contain rows with nonempty code_name values.")
+                columns = [plain] if plain else [column for column, _ in suffixed]
+                jobs = [
+                    generate_mol_from_csv(generation_args, frame, row, frame.columns.get_loc(column))
+                    for column in columns for row in range(len(frame))
+                ]
+                jobs = [job for job in jobs if job is not None]
+            except (ValueError, KeyError) as exc:
+                self._input_error(str(exc))
+
+        names = [str(job[1]) for job in jobs]
+        if len({name.casefold() for name in names}) != len(names):
+            self._input_error("Repeated CSEARCH output names. Use unique code_name values.")
+        if not jobs:
+            self._input_error("No SMILES were found for conformer generation.")
+
+        root = set_destination(self, "CMIN").parent / "CSEARCH"
+        destination = root
+        index = 0
+        while True:
+            try:
+                destination.mkdir(parents=True, exist_ok=False)
+                break
+            except FileExistsError:
+                index += 1
+                destination = root.with_name(f"{root.name}_{index}")
+
+        # Forward CSEARCH options, but never reload a varfile that could replace
+        # the RDKit program/destination with CMIN's backend/output directory.
+        kwargs = {key: getattr(generation_args, key) for key in var_dict}
+        kwargs.update(
+            program="rdkit", input=str(csv_input) if csv_input else "",
+            smi=self.args.smi if csv_input is None else None,
+            files=[], csv_name=None, varfile=None, command_line=False,
+            destination=str(destination), output=".sdf", nodup_check=True,
+            csearch=False, cmin=False, qdescp=False, qprep=False, qcorr=False,
+        )
+        self.args.log.write(f"\no  Generating initial conformers with CSEARCH in {destination}")
+        try:
+            with nested_call():
+                search = CSEARCH(**kwargs)
+        finally:
+            os.chdir(self.args.initial_dir)
+        self.success = self.success and getattr(search, "success", True)
+
+        files = []
+        matched_names = set()
+        jobs_by_name = sorted(jobs, key=lambda job: len(str(job[1])), reverse=True)
+        for file in sorted(destination.glob("*.sdf")):
+            for job in jobs_by_name:
+                if file.stem.startswith(f"{job[1]}_"):
+                    files.append(str(file))
+                    matched_names.add(str(job[1]))
+                    self._csearch_file_options[str(file)] = dict(zip(
+                        ("constraints_atoms", "constraints_dist", "constraints_angle",
+                         "constraints_dihedral", "sample"),
+                        (*job[4:8], job[10]),
+                    ))
+                    break
+        for name in names:
+            if name not in matched_names:
+                self.success = False
+                self.args.log.write(f"\nx  CSEARCH produced no conformers for {name}.")
+        if not files:
+            self._input_error("CSEARCH did not produce any conformers for CMIN.")
+        return files
 
     def _prepare_xyz_inputs(self, files):
         """Convert XYZ inputs to temporary SDF files without logging."""

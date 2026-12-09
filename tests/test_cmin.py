@@ -331,7 +331,7 @@ def test_cmin_geometry_failure_still_processes_remaining_conformers(tmp_path, mo
     cmin(program="tblite", files=str(sdf_path), nprocs=1)
 
     assert len(calls) == 2
-    assert len(rdkit.Chem.SDMolSupplier(str(tmp_path / "CMIN" / "pentane.sdf"))) == 1
+    assert len(rdkit.Chem.SDMolSupplier(str(tmp_path / "CMIN" / "pentane_tblite.sdf"))) == 1
 
 
 def test_cmin_tblite_does_not_require_ml_dependencies(monkeypatch):
@@ -413,7 +413,7 @@ def test_cmin_reads_charge_and_mult_from_sdf(monkeypatch):
         assert call["charge"] == -1
         assert call["spin"] == 1
 
-    output_file = _repo_path("tests", "cmin_TS", "CMIN", "methyl_Cl_Br.sdf")
+    output_file = _repo_path("tests", "cmin_TS", "CMIN", "methyl_Cl_Br_xtb.sdf")
     assert output_file.exists()
     out_mol = _read_first_mol_properties(output_file)
 
@@ -444,7 +444,7 @@ def test_cmin_explicit_charge_and_mult_override_sdf(monkeypatch):
         assert call["charge"] == 2
         assert call["spin"] == 3
 
-    output_file = _repo_path("tests", "cmin_TS", "CMIN", "methyl_Cl_Br.sdf")
+    output_file = _repo_path("tests", "cmin_TS", "CMIN", "methyl_Cl_Br_xtb.sdf")
     assert output_file.exists()
     out_mol = _read_first_mol_properties(output_file)
 
@@ -469,7 +469,7 @@ def test_cmin_defaults_charge_and_mult_when_missing(monkeypatch):
 
     cmin(program="xtb", files=str(sdf_path))
 
-    output_file = _repo_path("tests", "cmin_methods", "CMIN", "pentane_no_charge_mult.sdf")
+    output_file = _repo_path("tests", "cmin_methods", "CMIN", "pentane_no_charge_mult_xtb.sdf")
     assert output_file.exists()
     out_mol = _read_first_mol_properties(output_file)
 
@@ -500,7 +500,7 @@ def test_cmin_accepts_xyz_and_assigns_default_charge_mult(tmp_path, monkeypatch)
 
     cmin(program="xtb", files=str(xyz_path))
 
-    output_file = tmp_path / "CMIN" / "methane.sdf"
+    output_file = tmp_path / "CMIN" / "methane_xtb.sdf"
     assert output_file.exists()
     out_mol = _read_first_mol_properties(output_file)
     assert out_mol.GetProp("Real charge") == "0"
@@ -664,8 +664,8 @@ def test_cmin_methods(
         os.chdir(cmin_methods_dir) 
         cmin(program=program, files=sdf)
 
-    file = os.path.normpath(f'{cmin_methods_dir}/CMIN/{sdf.split(".")[0]}.sdf')
-    file2 = os.path.normpath(f'{cmin_methods_dir}/CMIN/All_confs/{sdf.split(".")[0]}_all_confs.sdf')
+    file = os.path.normpath(f'{cmin_methods_dir}/CMIN/{sdf.split(".")[0]}_{program}.sdf')
+    file2 = os.path.normpath(f'{cmin_methods_dir}/CMIN/All_confs/{sdf.split(".")[0]}_{program}_all_confs.sdf')
 
     assert os.path.exists(file)
     assert os.path.exists(file2)
@@ -707,8 +707,8 @@ def test_cmin_constraints():
     )
     os.chdir(w_dir_main)
 
-    file = os.path.normpath(f'{cmin_methods_dir}/CMIN/{sdf.split(".")[0]}.sdf')
-    file2 = os.path.normpath(f'{cmin_methods_dir}/CMIN/All_confs/{sdf.split(".")[0]}_all_confs.sdf')
+    file = os.path.normpath(f'{cmin_methods_dir}/CMIN/{sdf.split(".")[0]}_xtb.sdf')
+    file2 = os.path.normpath(f'{cmin_methods_dir}/CMIN/All_confs/{sdf.split(".")[0]}_xtb_all_confs.sdf')
 
     assert os.path.exists(file)
     assert os.path.exists(file2)
@@ -727,12 +727,12 @@ def test_empty_values(
     cmin(program='xtb', files=f'{cmin_empty_dir}/*.sdf')
     os.chdir(w_dir_main)
 
-    file = os.path.normpath(f'{cmin_empty_dir}/CMIN/a.sdf')
-    file2 = os.path.normpath(f'{cmin_empty_dir}/CMIN/All_confs/a_all_confs.sdf')
-    file3 = os.path.normpath(f'{cmin_empty_dir}/CMIN/b_fail.sdf')
-    file4 = os.path.normpath(f'{cmin_empty_dir}/CMIN/All_confs/b_fail_all_confs.sdf')
-    file5 = os.path.normpath(f'{cmin_empty_dir}/CMIN/c.sdf')
-    file6 = os.path.normpath(f'{cmin_empty_dir}/CMIN/All_confs/c_all_confs.sdf')
+    file = os.path.normpath(f'{cmin_empty_dir}/CMIN/a_xtb.sdf')
+    file2 = os.path.normpath(f'{cmin_empty_dir}/CMIN/All_confs/a_xtb_all_confs.sdf')
+    file3 = os.path.normpath(f'{cmin_empty_dir}/CMIN/b_fail_xtb.sdf')
+    file4 = os.path.normpath(f'{cmin_empty_dir}/CMIN/All_confs/b_fail_xtb_all_confs.sdf')
+    file5 = os.path.normpath(f'{cmin_empty_dir}/CMIN/c_xtb.sdf')
+    file6 = os.path.normpath(f'{cmin_empty_dir}/CMIN/All_confs/c_xtb_all_confs.sdf')
 
     assert os.path.exists(file)
     assert os.path.exists(file2)

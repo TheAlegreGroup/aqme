@@ -61,7 +61,7 @@ def test_cmin_receives_only_nonempty_ensembles(tmp_path, monkeypatch):
         seen.extend(kwargs['files'])
         destination = Path(kwargs['destination'])
         destination.mkdir()
-        shutil.copyfile(good, destination / good.name)
+        shutil.copyfile(good, destination / f"{good.stem}_xtb.sdf")
 
     monkeypatch.setattr(module, "CMIN", cmin)
     result = obj._run_qdescp_cmin([str(empty), str(good)], tmp_path, tmp_path / "optimized")
@@ -110,7 +110,7 @@ def controlled_descriptors(monkeypatch, tmp_path):
         destination = Path(kwargs['destination'])
         destination.mkdir(parents=True, exist_ok=True)
         for source in kwargs['files']:
-            shutil.copyfile(source, destination / Path(source).name)
+            shutil.copyfile(source, destination / f"{Path(source).stem}_xtb.sdf")
 
     monkeypatch.setattr(module, "CMIN", cmin)
 

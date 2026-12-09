@@ -92,8 +92,8 @@ def test_real_cmin_mace_geometry_follows_charge_and_multiplicity(
         assert result.success
         assert source.read_bytes() == original
         positions, energy = mace_reference[(charge, mult)]
-        for output in (directory / "CMIN/methane.sdf",
-                       directory / "CMIN/All_confs/methane_all_confs.sdf"):
+        for output in (directory / "CMIN/methane_mace.sdf",
+                       directory / "CMIN/All_confs/methane_mace_all_confs.sdf"):
             records = load_sdf(output)
             assert len(records) == 1
             optimized = records[0]

@@ -5,6 +5,7 @@ from pathlib import Path
 FAST_FILES = {
     "test_absolute_paths.py", "test_boltzmann_validation.py", "test_cluster_termination.py",
     "test_cmin_convergence.py", "test_cmin_frequency_geometry.py", "test_cmin_process_properties.py",
+    "test_cmin_smiles_inputs.py",
     "test_conformer_energy_windows.py", "test_csearch_torsion_limit.py", "test_dependency_guidance.py",
     "test_descriptor_failures.py", "test_descriptor_io_cache.py", "test_frozen_atom_constraints.py",
     "test_input_preservation.py", "test_nmr_json_compatibility.py", "test_option_isolation.py",

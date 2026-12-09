@@ -38,7 +38,7 @@ def test_failed_molecule_is_excluded_while_remaining_rows_finish(tmp_path, monke
         destination = Path(kwargs['destination'])
         destination.mkdir(parents=True, exist_ok=True)
         for source in kwargs['files']:
-            shutil.copyfile(source, destination / Path(source).name)
+            shutil.copyfile(source, destination / f"{Path(source).stem}_xtb.sdf")
 
     monkeypatch.setattr(module, 'CMIN', cmin)
     visited = []

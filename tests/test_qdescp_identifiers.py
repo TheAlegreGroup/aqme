@@ -77,7 +77,7 @@ def test_generated_source_mapping_survives_cmin(tmp_path, monkeypatch):
         destination = Path(kwargs["destination"])
         destination.mkdir()
         for source in kwargs["files"]:
-            (destination / Path(source).name).write_bytes(Path(source).read_bytes())
+            (destination / f"{Path(source).stem}_xtb.sdf").write_bytes(Path(source).read_bytes())
 
     monkeypatch.setattr(module, "CMIN", cmin)
     optimized = obj._run_qdescp_cmin(files, tmp_path, tmp_path / "optimized")

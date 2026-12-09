@@ -46,7 +46,14 @@ CSEARCH uses RDKit by default: omit `--program` on the command line or `program`
 
 QDESCP uses `xtb` by default, so `--program xtb` or `program='xtb'` can also be omitted. For the NMR workflow, explicitly select `--program nmr` or `program='nmr'`.
 
-For CMIN refinement, `--program xtb` uses GFN2-xTB through TBLITE. The supported backends are `xtb`, `tblite`, `aimnet2`, `mace`, `orb`, `so3lr`, and `uma`; inputs can be SDF or XYZ files.
+For CMIN refinement, `--program xtb` uses GFN2-xTB through TBLITE. The supported backends are `xtb`, `tblite`, `aimnet2`, `mace`, `orb`, `so3lr`, and `uma`. Inputs can be SDF/XYZ files, a SMILES with a name, or a CSV with `SMILES` and `code_name` columns:
+
+```bash
+python -m aqme --cmin --smi "CCCCCC" --name hexane --program xtb --sample 30 --nprocs 4
+python -m aqme --cmin --input molecules.csv --program mace --nprocs 4
+```
+
+CSV input is also accepted with `--files molecules.csv` or `--csv_name molecules.csv`. SMILES/CSV inputs first run RDKit/CSEARCH with the usual CSEARCH options and sampling settings (default `sample=25`). CSEARCH finishes before parallel minimization starts. Each CSV row keeps its name, charge, multiplicity, constraints, and sample setting; repeated SMILES with different names are retained. `SMILES_<name>` columns are supported as in CSEARCH. Generated conformers go into a fresh `CSEARCH` folder next to the CMIN destination (`CSEARCH_1`, etc. if necessary); minimized filenames and SDF names append the CMIN method to the CSEARCH stem, for example `NAME_rdkit_xtb`, `NAME_rdkit_mace`, or `NAME_crest_uma`. Both filtered and `All_confs` outputs follow this convention. The requested `xtb` label is retained even though TBLITE runs the optimization; explicit `tblite` input uses `_tblite`. Any requested prefix/suffix is applied once.
 
 Direct TBLITE refinement explicitly uses both charge and multiplicity. This corrects FAMEX 0.5.0's omission of the multiplicity parameter; nonstandard-spin geometries and energies can therefore differ from earlier FAMEX-TBLITE runs.
 

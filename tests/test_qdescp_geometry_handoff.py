@@ -181,7 +181,7 @@ def test_native_morfeus_single_points_receive_expected_geometry_and_atom_identit
     )
     assert app.success
     assert source.read_bytes() == original_bytes
-    saved = load_sdf(tmp_path / "CMIN/handoff_rdkit.sdf")
+    saved = load_sdf(tmp_path / "CMIN" / ("handoff_rdkit_xtb.sdf" if geom_opt else "handoff_rdkit.sdf"))
     assert len(saved) == len(inputs) == len(templates) == len(calls) == 2
     authoritative = {mol.GetProp("handoff_record"): mol for mol in saved} if geom_opt else inputs
     reference = saved[0] if geom_opt else next(iter(inputs.values()))

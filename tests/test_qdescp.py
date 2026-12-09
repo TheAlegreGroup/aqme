@@ -436,7 +436,7 @@ def _check_levels(run, expected, desc_type, require_values=False, first_row_nan=
 def _check_methane_without_targets(run, target_columns):
     """test_atom.csv/test_group.csv contain 4 molecules and mol_1 (methane) has none of
     the targeted atoms/groups, so only its atomic descriptors must be empty."""
-    assert (run.qdescp / "mol_1_rdkit_conf_1.json").exists()
+    assert (run.qdescp / "mol_1_rdkit_xtb_conf_1.json").exists()
     assert (run.boltz / "mol_1_boltz.json").exists()
 
     df = pd.read_csv(run.interpret)
@@ -471,7 +471,7 @@ def test_qdescp_xtb_standard():
     assert len(glob.glob(f'{run.qdescp}/*.xyz')) == 6
 
     energies_json, fermi_lvls_json = [], []
-    for conf in ("mol_1_rdkit_conf_1", "mol_1_rdkit_conf_2"):
+    for conf in ("mol_1_rdkit_xtb_conf_1", "mol_1_rdkit_xtb_conf_2"):
         assert (run.qdescp / f"{conf}.xyz").exists()
         json_data = read_json(run.qdescp / f"{conf}.json")
         energies_json.append(json_data["total energy"])
@@ -818,7 +818,7 @@ def test_qdescp_xyz_auto_charge_mult(tmp_path, monkeypatch):
     )
 
     for name in xyz_structures:
-        sdf_file = tmp_path / 'CMIN' / f'{name}.sdf'
+        sdf_file = tmp_path / 'CMIN' / f'{name}_xtb.sdf'
         assert get_sdf_property(sdf_file, 'Real charge') == '0'
         assert get_sdf_property(sdf_file, 'Mult') == '1'
 
@@ -936,7 +936,7 @@ def test_au_csv(
         '201': ('0', '1'),
     }
     for code_name, (charge, mult) in expected_charge_mult.items():
-        cmin_file = f'{qdescp_au_dir}/CMIN/{code_name}_rdkit.sdf'
+        cmin_file = f'{qdescp_au_dir}/CMIN/{code_name}_rdkit_xtb.sdf'
         assert get_sdf_property(cmin_file, 'Real charge') == charge
         assert get_sdf_property(cmin_file, 'Mult') == mult
 
@@ -995,7 +995,7 @@ def test_au_csv(
     # only two files should remain inside the xtb_data folders
     xtb_data_path = f'{folder_qdescp}'
     format_check = ['.json','.xyz']
-    for file_Au in ["200_rdkit_conf_1","201_rdkit_conf_1"]:
+    for file_Au in ["200_rdkit_xtb_conf_1","201_rdkit_xtb_conf_1"]:
         for fmt in format_check:
             assert os.path.exists(f'{xtb_data_path}/{file_Au}{fmt}')
     assert len(glob.glob(f'{xtb_data_path}/*.json')) == 2

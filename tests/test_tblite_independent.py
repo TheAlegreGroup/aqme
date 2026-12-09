@@ -91,18 +91,18 @@ def test_native_cli_aminoalcohols_csv_keeps_every_molecule_and_conformer(tmp_pat
         query = Chem.AddHs(input_mol)
         for stage, sdf in (
             ("CSEARCH", tmp_path / "CSEARCH" / f"{code}_rdkit.sdf"),
-            ("CMIN all conformers", tmp_path / "CMIN/All_confs" / f"{code}_rdkit_all_confs.sdf"),
+            ("CMIN all conformers", tmp_path / "CMIN/All_confs" / f"{code}_rdkit_xtb_all_confs.sdf"),
         ):
             records = load_sdf(sdf)
             assert records
             for record in records:
                 check_geometry_stereo(record, query, f"{code}: {stage}")
-        conformers = load_sdf(tmp_path / "CMIN" / f"{code}_rdkit.sdf")
+        conformers = load_sdf(tmp_path / "CMIN" / f"{code}_rdkit_xtb.sdf")
         assert conformers
         realized = {check_geometry_stereo(record, query, f"{code}: CMIN filtered") for record in conformers}
         if any(label == "?" for _, label in centers):
             racemic_realizations[code] = realized
-        results = sorted((tmp_path / "QDESCP").glob(f"{code}_rdkit_conf_*.json"))
+        results = sorted((tmp_path / "QDESCP").glob(f"{code}_rdkit_xtb_conf_*.json"))
         assert len(results) == len(conformers), f"Dropped a conformer of {code}"
         for result in results:
             data = json.loads(result.read_text())
@@ -154,7 +154,7 @@ def test_native_cmin_without_famex(tmp_path, monkeypatch, capsys, program, mappe
     app = cmin(files=str(path), program=program, nprocs=1, auto_cluster=False,
                constraints_atoms=[frozen], **override)
     assert app.success
-    for output in (tmp_path / "CMIN/molecule.sdf", tmp_path / "CMIN/All_confs/molecule_all_confs.sdf"):
+    for output in (tmp_path / f"CMIN/molecule_{program}.sdf", tmp_path / f"CMIN/All_confs/molecule_{program}_all_confs.sdf"):
         saved = load_sdf(output)
         assert len(saved) == 1
         mol = saved[0]
@@ -191,13 +191,13 @@ def test_native_qdescp_optimizes_without_famex(tmp_path, monkeypatch, capsys, ma
     app = qdescp(files=str(path), nprocs=1, charge=state[0], mult=state[1], geom_opt=True,
                  auto_cluster=False, constraints_atoms=[7] if mapped else [])
     assert app.success
-    optimized = load_sdf(tmp_path / "CMIN/molecule.sdf")[0]
+    optimized = load_sdf(tmp_path / "CMIN/molecule_xtb.sdf")[0]
     assert resolve_charge_mult(mol=optimized) == state
     assert atom_map_to_index(optimized) == atom_map_to_index(source)
     if mapped:
         np.testing.assert_array_equal(optimized.GetConformer().GetPositions()[0], source.GetConformer().GetPositions()[0])
     assert np.max(np.abs(optimized.GetConformer().GetPositions() - source.GetConformer().GetPositions())) > 0.01
-    data = json.loads((tmp_path / "QDESCP/molecule_conf_1.json").read_text())
+    data = json.loads((tmp_path / "QDESCP/molecule_xtb_conf_1.json").read_text())
     assert (data["charge"], data["mult"]) == state
     assert sum(data["Partial charge"]) == pytest.approx(state[0], abs=1e-4)
     assert "FAMEX" not in capsys.readouterr().out
@@ -243,8 +243,8 @@ def test_native_process_workers_match_serial_geometries(tmp_path, monkeypatch, c
         assert app.success
     assert len(pools) == 1, "The native process path must actually execute"
     assert "FAMEX" not in capsys.readouterr().out
-    serial = load_sdf(tmp_path / "serial/All_confs/molecule_all_confs.sdf")
-    parallel = load_sdf(tmp_path / "parallel/All_confs/molecule_all_confs.sdf")
+    serial = load_sdf(tmp_path / "serial/All_confs/molecule_tblite_all_confs.sdf")
+    parallel = load_sdf(tmp_path / "parallel/All_confs/molecule_tblite_all_confs.sdf")
     assert len(serial) == len(parallel) == 3
     for expected, actual in zip(serial, parallel):
         assert actual.GetProp("record") == expected.GetProp("record")
@@ -273,7 +273,7 @@ def test_native_cli_cmin_uses_direct_tblite(tmp_path):
     )
     assert process.returncode == 0, process.stdout + process.stderr
     assert "FAMEX" not in process.stdout + process.stderr
-    assert load_sdf(tmp_path / "CMIN/molecule.sdf")
+    assert load_sdf(tmp_path / "CMIN/molecule_tblite.sdf")
 
 
 @pytest.mark.parametrize("workflow", ["cmin", "qdescp"])
@@ -344,8 +344,9 @@ def test_native_methane_bond_lengths_follow_charge_and_spin(
             result = qdescp(files=str(source), nprocs=1, geom_opt=True,
                             auto_cluster=False, opt_fmax=0.01, **options)
         assert result.success
-        for output in (directory / "CMIN/methane_rdkit.sdf",
-                       directory / "CMIN/All_confs/methane_rdkit_all_confs.sdf"):
+        method = "tblite" if workflow == "cmin" else "xtb"
+        for output in (directory / f"CMIN/methane_rdkit_{method}.sdf",
+                       directory / f"CMIN/All_confs/methane_rdkit_{method}_all_confs.sdf"):
             records = load_sdf(output)
             assert len(records) == 1
             optimized = records[0]
@@ -363,7 +364,7 @@ def test_native_methane_bond_lengths_follow_charge_and_spin(
         coordinates = optimized.GetConformer().GetPositions()
         bond_lengths[(charge, mult)] = np.sort(np.linalg.norm(coordinates[hydrogen] - coordinates[carbon], axis=1))
         if workflow == "qdescp":
-            data = json.loads((directory / "QDESCP/methane_rdkit_conf_1.json").read_text())
+            data = json.loads((directory / "QDESCP/methane_rdkit_xtb_conf_1.json").read_text())
             assert (data["charge"], data["mult"]) == (charge, mult)
             assert sum(data["Partial charge"]) == pytest.approx(charge, abs=1e-4)
 
