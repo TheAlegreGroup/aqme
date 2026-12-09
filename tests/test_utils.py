@@ -143,7 +143,7 @@ def test_command_line_args_geom_opt_enable_changes_coordinates(monkeypatch):
     # geom_opt defaults to True, so QDESCP must optimize the input geometry.
     qdescp(files=[input_sdf], geom_opt=args.geom_opt, destination=dest_dir, nprocs=1)
 
-    output_sdf = os.path.join(dest_dir, "pentane_rdkit.sdf")
+    output_sdf = os.path.join(dest_dir, "pentane_rdkit_xtb.sdf")
     with Chem.SDMolSupplier(output_sdf, removeHs=False) as supplier:
         mol_final = next(mol for mol in supplier if mol is not None)
         coords_final = mol_final.GetConformer().GetPositions()
