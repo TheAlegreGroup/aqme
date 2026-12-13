@@ -531,12 +531,11 @@ class qprep:
         Returns:
             str: Memory value in ORCA format
         """
-        if "GB" in self.args.mem:
-            return str(int(self.args.mem.split("GB")[0]) * 1000)
-        elif "MB" in self.args.mem:
-            return self.args.mem.split("MB")[0]
-        elif "MW" in self.args.mem:
-            return self.args.mem.split("MW")[0]
+        mem = self.args.mem.strip().upper()
+        if mem.endswith("GB"):
+            return str(int(float(mem[:-2]) * 1000))
+        elif mem.endswith(("MB", "MW")):
+            return str(int(float(mem[:-2])))
         return self.args.mem
         
     def _has_pal_directive(self):
