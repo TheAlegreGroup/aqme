@@ -103,3 +103,13 @@ def test_successful_real_cli_csearch_exits_zero(tmp_path):
     result = subprocess.run([sys.executable, "-m", "aqme", "--csearch", "--smi", "C", "--name", "methane", "--sample", "1", "--auto_sample", "False", "--nprocs", "1"], cwd=tmp_path, env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
     assert (tmp_path / "CSEARCH" / "methane_rdkit.sdf").exists()
+
+
+def test_invalid_smiles_real_cli_csearch_gives_clear_message(tmp_path):
+    env = dict(os.environ)
+    source = str(Path(__file__).resolve().parents[1])
+    env["PYTHONPATH"] = source + os.pathsep + env.get("PYTHONPATH", "")
+    result = subprocess.run([sys.executable, "-m", "aqme", "--csearch", "--smi", "C1CC", "--name", "bad", "--sample", "1", "--auto_sample", "False", "--nprocs", "1"], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Traceback" not in result.stderr
+    assert "Invalid SMILES string (C1CC)" in (tmp_path / "CSEARCH_data.dat").read_text()

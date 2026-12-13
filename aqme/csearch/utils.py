@@ -1704,6 +1704,10 @@ def smi_to_mol(
 
             # Create and process molecule
             mol = Chem.MolFromSmiles(generation_smi, params)
+            if mol is None:
+                log.write(f"\nx  Invalid SMILES string ({smi}), this molecule will be skipped.")
+                return (None, constraints_atoms, constraints_dist,
+                        constraints_angle, constraints_dihedral, complex_ts)
             Chem.SanitizeMol(mol)
             mol = Chem.AddHs(mol)
             if not _has_explicit_hydrogens(original_smi) and metadata["atom_map"]:
