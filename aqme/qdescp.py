@@ -875,7 +875,10 @@ class qdescp:
         Returns:
             list: One dict per SMILES column with the information of its run
         """
-        df_input = fix_cols_names(pd.read_csv(input_csv))
+        try:
+            df_input = fix_cols_names(pd.read_csv(input_csv))
+        except ValueError as exc:
+            self._error_exit(str(exc))
         if 'code_name' not in df_input.columns:
             self._error_exit("The CSV used as QDESCP input must contain a code_name column.")
         df_input['code_name'] = df_input['code_name'].astype(str)
@@ -1016,7 +1019,7 @@ class qdescp:
         each SMILES column are added with the _<name> suffix.
         """
         name_db = 'ROBERT' if self.args.robert else 'Descriptors'
-        input_df = pd.read_csv(input_csv)
+        input_df = fix_cols_names(pd.read_csv(input_csv))
         for key in ('charge', 'mult'):
             if key in input_df and getattr(self.args, key, None) is not None:
                 input_df[key] = getattr(self.args, key)
@@ -1254,7 +1257,7 @@ class qdescp:
         key = (str(path), stat.st_mtime_ns, stat.st_size)
         cached = getattr(self, '_input_csv_cache', None)
         if cached is None or cached[0] != key:
-            cached = (key, pd.read_csv(path))
+            cached = (key, fix_cols_names(pd.read_csv(path)))
             self._input_csv_cache = cached
         return cached[1].copy()
 
@@ -1650,7 +1653,7 @@ class qdescp:
             list: List of code names
         """
         if self.args.csv_name and os.path.exists(self.args.csv_name):
-            return pd.read_csv(self.args.csv_name)["code_name"].astype(str).tolist()
+            return fix_cols_names(pd.read_csv(self.args.csv_name))["code_name"].astype(str).tolist()
             
         # Generate code names from file names
         code_names = [Path(file).stem for file in self.args.files]

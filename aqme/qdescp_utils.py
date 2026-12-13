@@ -38,7 +38,7 @@ from morfeus import (
     read_geometry, XTB
 )
 from morfeus.data import HARTREE_TO_KCAL
-from aqme.utils import load_sdf, periodic_table, get_smiles_columns, read_csv_header
+from aqme.utils import load_sdf, periodic_table, get_smiles_columns, read_csv_header, standardize_code_name
 from aqme.atom_indices import atom_map_to_index, atomic_values
 
 # Suppress warnings
@@ -1531,6 +1531,8 @@ def fix_cols_names(df: pd.DataFrame) -> pd.DataFrame:
         'charge': 'charge',
         'mult': 'mult'
     }
+
+    df = standardize_code_name(df)
 
     # Create mapping of actual column names to standardized names
     rename_dict = {}
