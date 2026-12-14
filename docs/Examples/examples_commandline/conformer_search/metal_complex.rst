@@ -30,12 +30,12 @@ generated :code:`--destination Pd_sdf_files` and the base name of the file
 
 We provide the smiles string of the molecule :code:`--smi "I[Pd]([PH3+])(F)Cl"`
 
-And we need to specify that we will be using the CSEARCH module with rdkit to 
-generate the conformers :code:`--csearch --program rdkit`
+Select the CSEARCH module with :code:`--csearch`. RDKit is used by default,
+so :code:`--program rdkit` is optional.
 
 The full command that we will execute will look as follows:
 
 .. code:: shell
 
-   python -m aqme --csearch --smi "I[Pd]([PH3+])(F)Cl" --destination Pd_sdf_files --name Pd_complex --program rdkit --charge -1 --mult 1 --complex_type squareplanar
+   python -m aqme --csearch --smi "I[Pd]([PH3+])(F)Cl" --destination Pd_sdf_files --name Pd_complex --charge -1 --mult 1 --complex_type squareplanar
 

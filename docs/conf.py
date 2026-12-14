@@ -10,10 +10,12 @@
 # add these directories to sys.path here. If the directory is relative to the
 # documentation root, use os.path.abspath to make it absolute, like shown here.
 #
-import os
 import sys
+import runpy
+from pathlib import Path
 # Ensure that modules can be imported without installing aqme
-sys.path.insert(0, os.path.abspath('..')) 
+project_root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(project_root))
 
 
 
@@ -24,7 +26,7 @@ copyright = '2024, Juan V. Alegre Requena, Shree Sowndarya S. V., Alturaifi T., 
 author = '2020, Juan V. Alegre Requena, Shree Sowndarya S. V., Alturaifi T., Pérez-Soto R., Robert S. Paton'
 
 # The full version, including alpha/beta/rc tags
-release = 'v2.0'
+release = 'v' + runpy.run_path(str(project_root / 'aqme' / '_version.py'))['AQME_VERSION']
 
 
 # -- General configuration ---------------------------------------------------

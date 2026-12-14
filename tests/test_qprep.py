@@ -270,6 +270,16 @@ def test_QPREP_analysis(test_type, init_folder, target_folder, restore_folder):
         assert outlines[9].strip() == line_9
         assert outlines[10].strip() == line_10
 
+        # memory with decimals or in lowercase
+        for mem, maxcore in [("4.5GB", "%maxcore 4500"), ("8gb", "%maxcore 8000")]:
+            qprep(destination=f"{destination}/mem_{mem}",
+                  files=f"{w_dir_main}/CH4.log",
+                  program="orca",
+                  qm_input=ORCA_SP,
+                  mem=mem)
+            with open(f"{destination}/mem_{mem}/CH4.inp", "r") as outfile:
+                assert outfile.readlines()[1].strip() == maxcore
+
     elif test_type == "input_params":
 
         qprep(destination=destination,

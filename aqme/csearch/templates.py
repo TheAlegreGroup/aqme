@@ -326,7 +326,7 @@ def load_template(complex_type, log):
             "problem while installing AQME"
         )
         log.finalize()
-        sys.exit()
+        sys.exit(1)
 
     # Load appropriate template file
     template_file = TEMPLATES_PATH.joinpath(TEMPLATE_FILES[complex_type])

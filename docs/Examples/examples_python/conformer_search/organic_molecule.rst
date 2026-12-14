@@ -45,12 +45,11 @@ molecule.
     smiles = 'COC1=CC2=C(C=CN=C2C=C1)[C@H]([C@@H]3C[C@@H]4CCN3C[C@@H]4C=C)O'
     csearch(destination=sdf_path,
             smi=smiles,
-            name='quinine',
-            program='rdkit')
+            name='quinine')
 
-Here we are specifying that we want to use rdkit for the conformer generation 
-when we specify program='rdkit' and we are specifying the base name of the output 
-files to be 'quinine'. 
+CSEARCH uses RDKit by default, so ``program='rdkit'`` can be omitted. The base
+name of the output files is set to 'quinine'. To use CREST instead, specify
+``program='crest'``.
 
 At this point we will have a new folder already created named 'quinine_folder' 
 that contains a file named quinine_rdkit.sdf that contains all the conformers
@@ -60,7 +59,7 @@ Minimizing the conformations
 ----------------------------
 
 Back to our conformers generated using rdkit we might be interested in running 
-an energy minization using XTB or ANI. To do so we will need the CMIN module. 
+an energy minimization using GFN2-xTB through TBLITE. 
 
 .. code:: python 
 
@@ -72,22 +71,28 @@ directly provide its location to the CMIN module.
 
 .. code:: python
 
-    sdf_cmin_path = w_dir_main/'quinine_ani'
+    sdf_cmin_path = w_dir_main/'quinine_xtb'
     sdf_files = [str(sdf_path/'quinine_rdkit.sdf'),]
     cmin(destination=sdf_cmin_path,
          files=sdf_files,
-         program='ani')
+         program='xtb')
 
 Here 'destination' is the folder where the new optimized geometries will be 
 generated, 'files' is a list of files that we want to minimize and 'program'
-is specifying that we want to run the minimizations using 'ani'. 
+selects the ``xtb`` backend, which maps to TBLITE. The optimized conformers are
+saved in ``quinine_xtb/quinine_rdkit.sdf``.
+
+Add ``freq=True`` to calculate vibrational frequencies at the final saved
+geometries, after filtering and clustering. This analysis does not optimize
+the structures again. ``quinine_xtb/frecuencies.dat`` identifies the SDF file
+and its record number (starting at 1) for each successful frequency calculation.
 
 If we do not know the exact name of the file or have several files we can 
 get the list of all the files with the following line. 
 
 .. code:: python 
 
-    sdf_files = sdf_path.glob('*.sdf')
+    sdf_files = [str(path) for path in sdf_path.glob('*.sdf')]
 
 
 
@@ -120,7 +125,6 @@ with the following code:
     csv_input = w_dir_main/'ML_test.csv'
 
     csearch(destination=sdf_path,
-            program='rdkit',
             input=csv_input)
 
 Using csv files allows specifying multiple molecules by their SMILES string in a
@@ -147,7 +151,6 @@ different folder we can simply change the destination:
 .. code:: python 
 
     csearch(destination='alkanes_folder',
-            program='rdkit',
             input=csv_input)
 
 

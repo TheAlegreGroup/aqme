@@ -44,7 +44,7 @@ Next we list all the files whose ORCA input we want.
 
 .. code:: python
 
-    sdf_files = [str(filepath) for filepath in Path('sdf_files').glob('*.sdf'))]
+    sdf_files = [str(filepath) for filepath in Path('sdf_files').glob('*.sdf')]
 
 Now we are going to specify the ORCA calculation. 
 

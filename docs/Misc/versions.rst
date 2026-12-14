@@ -4,10 +4,21 @@
 Versions
 ========
 
+Version 2.1.0 [`url <https://github.com/jvalegre/aqme/releases/tag/2.1.0>`__]
+   -  Default environment includes xTB 6.8.0 and TBLITE; removes the old xTB libgfortran=14.2.0 workaround
+   -  Adding constraints to RDKit in CSEARCH
+   -  Non covalent smiles are well treated in RDKit
+   -  Automatic recognition of haptic ligands in organometallic complexes in CSEARCH and CMIN
+   -  Adding constraints to CMIN
+   -  Geometry optimization in CMIN through FAMEX with xTB/TBLITE and machine-learning potentials
+   -  Rework of CMIN and QDESCP modules calling xTB, implemented now with tblite
+   -  Rework of the filtering of conformers in CSEARCH, nos using energy, PMI and RMSD in a faster way.
+   -  Implemented RacerTS that enables to sample conformers from 3D structures freezing some atoms
+
 Version 2.0.1 [`url <https://github.com/jvalegre/aqme/releases/tag/2.0.1>`__]
    -  Fixed PermissionError issue in Windows related to Chem.SDMolSupplier()
 
-Version 2.0.0 [`url <https://github.com/jvalegre/aqme/releases/tag/2.0.0>`__]
+Version 2.0.0 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/2.0.0>`__]
    -  Amount of generated conformers (--sample) can be defined in the CSV input as a column to set individual --sample values for each molecule
    -  Multiple geometry filters allow through the --geom option (format: --geom [SMARTS1, VALUE1, SMARTS2, VALUE2...])
    -  Included new option --single_system for CSEARCH to avoid duplicate geometries when using --complex_type templates in complexes with 2 identical ligands
@@ -19,14 +30,14 @@ Version 2.0.0 [`url <https://github.com/jvalegre/aqme/releases/tag/2.0.0>`__]
    -  numpy updated to 2.3.4
    -  Update of QDESCP to go through MORFEUS 0.8.0
 
-Version 1.7.3 [`url <https://github.com/jvalegre/aqme/releases/tag/1.7.3>`__]
+Version 1.7.3 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.7.3>`__]
    -  Fixed bug from QDESCP when trying to open JSON files
    -  Using libgfortran=14.2.0 to avoid issues when using xTB and CREST
 
-Version 1.7.2 [`url <https://github.com/jvalegre/aqme/releases/tag/1.7.2>`__]
+Version 1.7.2 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.7.2>`__]
    -  Matching Pandas and Python versions in setup.py for ALMOS installation
 
-Version 1.7.1 [`url <https://github.com/jvalegre/aqme/releases/tag/1.7.1>`__]
+Version 1.7.1 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.7.1>`__]
    -  Fixed bug from QCORR when using gen(ECP)
    -  CSEARCH uses multithreading to ensure reproducbility acorss runs
    -  Added T1-S0 gap (not only S0-T1)
@@ -36,7 +47,7 @@ Version 1.7.1 [`url <https://github.com/jvalegre/aqme/releases/tag/1.7.1>`__]
    -  Improved SDF reader compatible with SDF files from GaussView
    -  Refactoring of the QDESCP module and its utils (faster code execution)
 
-Version 1.7.0 [`url <https://github.com/jvalegre/aqme/releases/tag/1.7.0>`__]
+Version 1.7.0 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.7.0>`__]
    -  Fixed bug from CSEARCH when using CSV inputs with metal atoms (removed SELF variables in multithreading)
    -  Added --sample to CSEARCH-CREST through RMS-based Butina sampling
    -  Changing to pip install by default in Read the Docs installation instructions
@@ -59,10 +70,10 @@ Version 1.7.0 [`url <https://github.com/jvalegre/aqme/releases/tag/1.7.0>`__]
    -  Add automated workflow from SMILES to descriptors using --input FILENAME.csv in QDESCP
    -  QDESCP calculates charges from SDF that doesn't come from CSEARCH
 
-Version 1.6.1 [`url <https://github.com/jvalegre/aqme/releases/tag/1.6.1>`__]
+Version 1.6.1 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.6.1>`__]
    -  Hotfix of v1.6.0 (just moving the import of dbstep in QDESCP)
 
-Version 1.6.0 [`url <https://github.com/jvalegre/aqme/releases/tag/1.6.0>`__]
+Version 1.6.0 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.6.0>`__]
    -  CSEARCH uses multithreading to accelerate jobs
    -  QDESP uses multithreading to accelerate jobs
    -  QDESCP now accepts multi-SMILES columns in CSV files
@@ -75,7 +86,7 @@ Version 1.6.0 [`url <https://github.com/jvalegre/aqme/releases/tag/1.6.0>`__]
    -  CSEARCH is now compatible with mapped atoms
    -  QPREP now warns if the level of theory is not defined in ORCA
 
-Version 1.5.2 [`url <https://github.com/jvalegre/aqme/releases/tag/1.5.2>`__]
+Version 1.5.2 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.5.2>`__]
    -  Fixed bug for using constraints with large molecules in CREST (related to long atom lists 
       in the .xcontrol.sample file that weren't compatible with subprocess.run())
    -  Fixed bug when using squareplanar templates with ligands that bond with the metal centers 
@@ -95,7 +106,7 @@ Version 1.5.2 [`url <https://github.com/jvalegre/aqme/releases/tag/1.5.2>`__]
    -  DBSTEP calcs are deactivated by default in QDESCP (activate them with --dbstep_calc)
    -  --auto_sample now modulates the amount of initial RDKit conformers generated with three options: low, mid and high
 
-Version 1.5.1 [`url <https://github.com/jvalegre/aqme/releases/tag/1.5.1>`__]
+Version 1.5.1 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.5.1>`__]
    -  Added the verbose option. When verbose=False, no DAT and CSV files with summaries are printed
    -  Fixed bug for using constraints with SMILES that are not mapped
    -  Changed directory to create AQME-ROBERT databases to working dir (to adapt for full ML 
@@ -109,7 +120,7 @@ Version 1.5.1 [`url <https://github.com/jvalegre/aqme/releases/tag/1.5.1>`__]
    -  Added more RDKit descriptors in QDESCP with Descriptors.CalcMolDescriptors() (only for 
       rdkit>=2023)
 
-Version 1.5.0 [`url <https://github.com/jvalegre/aqme/releases/tag/1.5.0>`__]
+Version 1.5.0 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.5.0>`__]
    -  A second ConstrainedEmbed() function with a core with no Hs was added to avoid
       RDKit embedding issues that show up in tricky cases
    -  Fixed the --charge and --mult options when using xyz/sdf/pdf/gjf/com files as inputs in 
@@ -121,7 +132,7 @@ Version 1.5.0 [`url <https://github.com/jvalegre/aqme/releases/tag/1.5.0>`__]
    -  Atomic properties of a single atom type were added in QDESCP with the qdescp_atoms option
    -  Creation of databases for AQME-ROBERT workflows with the --robert option (True by default)
 
-Version 1.4.7 [`url <https://github.com/jvalegre/aqme/releases/tag/1.4.7>`__]
+Version 1.4.7 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.4.7>`__]
    -  QCORR is compatible with directories that contain a "." symbol  
    -  QCORR is compatible with ORCA calcs (it doesn't detect spin contamination yet)
    -  QCORR includes hessian calculations for calcs with extra imaginary frequencies by default 
@@ -130,33 +141,33 @@ Version 1.4.7 [`url <https://github.com/jvalegre/aqme/releases/tag/1.4.7>`__]
    -  qm_end option is added after the genecp section in QPREP
    -  Fixed a bug when using the destination option in CMIN-xTB
 
-Version 1.4.6 [`url <https://github.com/jvalegre/aqme/releases/tag/1.4.6>`__]
+Version 1.4.6 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.4.6>`__]
    -  The files and input options are compatible with partial PATHs, full PATHs, and direct names 
       from command lines and Jupyter Notebooks  
    -  The SUMM option was fixed in CSEARCH  
    -  The files and input options now tolerate PATHs that contain directories with "." characters
 
-Version 1.4.5 [`url <https://github.com/jvalegre/aqme/releases/tag/1.4.5>`__]
+Version 1.4.5 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.4.5>`__]
    -  Suffix/prefix options work in CSEARCH, CMIN and QPREP  
    -  Automatic recognition of metals with the auto_metal_atom option  
    -  In QPREP, if qm_input starts with "p ", the Gaussian inputs starts with "#p"  
    -  CSEARCH-CREST updates the CREST outfile as the program calculates (not at the end only)  
 
-Version 1.4.4 [`url <https://github.com/jvalegre/aqme/releases/tag/1.4.4>`__]
+Version 1.4.4 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.4.4>`__]
    -  When using a CSV as input, the user can specify charge and mult for each species by 
       using the charge/mult columns  
    -  QCORR now detects duplicates including the successful calculations from previous runs  
    -  Fixed an error in full_check from QCORR when using genecp  
    -  Admits lists in command lines specified as ["X"], "[X]" and '["X"]'  
 
-Version 1.4.3 [`url <https://github.com/jvalegre/aqme/releases/tag/1.4.3>`__]
+Version 1.4.3 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.4.3>`__]
    -  Return metal into RDKit mol object when using the metal_atoms option with CSEARCH-CREST  
    -  Doubles bonds do not add extra charges in metal complexes when using the automated charge 
       calculation from SMILES  
    -  Deprotonated SiR3 groups add -1 charge to metal complexes when using the automated charge 
       calculation from SMILES  
 
-Version 1.4.2 [`url <https://github.com/jvalegre/aqme/releases/tag/1.4.2>`__]
+Version 1.4.2 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.4.2>`__]
    -  Fixed an error that raised when using CSEARCH-CREST with organic molecules  
    -  Adding more information printed when running CSEARCH  
    -  Updated README with citations from external programs  
@@ -167,7 +178,7 @@ Version 1.4.2 [`url <https://github.com/jvalegre/aqme/releases/tag/1.4.2>`__]
       (i.e. if complex_type='linear' and Cu2+/CuL2 are used simultaneously)  
    -  Fixed squarepyramidal templates  
 
-Version 1.4.1 [`url <https://github.com/jvalegre/aqme/releases/tag/1.4.1>`__]
+Version 1.4.1 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.4.1>`__]
    -  Changed the way xTB works in CMIN. Before, it worked through xtb-python, but in this 
       version xtb is called through the xTB external command. This change speeds up the 
       calculations and avoids problems for people that do not have xtb-python installed.  
@@ -175,7 +186,7 @@ Version 1.4.1 [`url <https://github.com/jvalegre/aqme/releases/tag/1.4.1>`__]
    -  Updated information printed in QDESCP  
    -  Adding more error prints when no program or files are specified  
 
-Version 1.4.0 [`url <https://github.com/jvalegre/aqme/releases/tag/1.4.0>`__]
+Version 1.4.0 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.4.0>`__]
    -  Fixed a bug in the automated charge and multiplicity detector for metal complexes  
    -  Adapted CREST workflows to work with metal templates  
    -  Refactored utils and rearrange files to meet code analyzer standards  
@@ -183,20 +194,20 @@ Version 1.4.0 [`url <https://github.com/jvalegre/aqme/releases/tag/1.4.0>`__]
       conformer generator (otherwise, metal templates aren't applied and 
       stereochemistry information might be lost)  
 
-Version 1.3.1 [`url <https://github.com/jvalegre/aqme/releases/tag/1.3.1>`__]
+Version 1.3.1 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.3.1>`__]
    -  Workflows were updated  
    -  Small fixes in CREST when using constraints  
    -  Readme was updated  
    -  GoodVibes added in installation requirements  
 
-Version 1.3.0 [`url <https://github.com/jvalegre/aqme/releases/tag/1.3.0>`__]
+Version 1.3.0 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.3.0>`__]
    -  Publication version  
 
-Version 1.2.0 [`url <https://github.com/jvalegre/aqme/releases/tag/1.2.0>`__]
+Version 1.2.0 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.2.0>`__]
    -  This version improves how AQME reads PATHs from arguments to make the program more robust  
 
-Version 1.1.0 [`url <https://github.com/jvalegre/aqme/releases/tag/1.1.0>`__]
+Version 1.1.0 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.1.0>`__]
    -  Fixes pip install issue coming from older versions  
 
-Version 1.0.0 [`url <https://github.com/jvalegre/aqme/releases/tag/1.0.0>`__]
+Version 1.0.0 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/1.0.0>`__]
    -  First official version of AQME ready to generate publication-quality results  

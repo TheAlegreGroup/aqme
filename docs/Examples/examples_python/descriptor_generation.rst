@@ -2,6 +2,8 @@
 Descriptor Generation
 =====================
 
+QDESCP uses ``xtb`` by default, so the calls below omit ``program='xtb'``.
+
 .. tabs::
 
    .. tab:: 1. Organics
