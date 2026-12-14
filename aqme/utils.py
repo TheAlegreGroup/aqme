@@ -1485,6 +1485,18 @@ def read_csv_header(csv_path):
         return next(csv.reader(csv_file), [])
 
 
+def standardize_code_name(df):
+    """Rename the column with the names of the molecules (code_name or name, in
+    upper or lower case) to code_name. Stops if more than one column is valid."""
+    cols = [col for col in df.columns if str(col).strip().lower() in ("code_name", "name")]
+    if len(cols) > 1:
+        raise ValueError(
+            f"There are {len(cols)} valid columns for the names of the molecules "
+            f"({', '.join(map(str, cols))}). Please, keep only one of them."
+        )
+    return df.rename(columns={cols[0]: "code_name"}) if cols else df
+
+
 def get_files(value):
     """Process and expand file path specifications.
     

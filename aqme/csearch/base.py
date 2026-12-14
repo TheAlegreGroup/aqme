@@ -457,6 +457,8 @@ class csearch:
 
     def _cleanup_empty_files(self):
         """Remove any empty output SDF files."""
+        if not hasattr(self, "csearch_folder"):
+            return
         for sdf_file in glob.glob(f'{self.csearch_folder}/*.sdf'):
             if os.path.getsize(sdf_file) == 0:
                 os.remove(sdf_file)
@@ -720,6 +722,9 @@ class csearch:
                     sample,
                     original_smi=original_smi,
                 )
+                if mol is None:
+                    self.success = False
+                    return None
                 # Keep the row-level SMILES available even if a later
                 # conformer-copy operation drops molecule properties.
                 self._csearch_original_smiles = original_smi

@@ -66,7 +66,9 @@ Parameters
 #        This file stores the QCORR class            #
 ######################################################.
 
+import io
 import os
+import re
 import sys
 import glob
 import time
@@ -887,9 +889,16 @@ class qcorr:
         if not os.path.exists(file):
             file = f'{self.args.initial_dir}/{file}'
         try:
+            try:
                 cclib_data = cclib.io.ccopen(file).parse()
-                # Convert to dictionary
-                cclib_data = cclib_data.__dict__.copy()
+            except ValueError:
+                # Gaussian prints asterisks for the infinite rotational constant of
+                # linear molecules, which cclib cannot convert to float
+                with open(file) as f:
+                    content = re.sub(r"(Rotational constants \(GHZ\):\s*)\*+", r"\g<1>0.0 ", f.read())
+                cclib_data = cclib.io.ccopen(io.StringIO(content)).parse()
+            # Convert to dictionary
+            cclib_data = cclib_data.__dict__.copy()
 
         except (ValueError, IndexError, AttributeError, StopIteration):
             termination = "other"

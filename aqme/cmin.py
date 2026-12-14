@@ -112,6 +112,7 @@ from aqme.utils import (
     nested_call,
     get_smiles_columns,
     read_csv_header,
+    standardize_code_name,
 )
 from aqme.argument_parser import var_dict
 from aqme.csearch import csearch as CSEARCH
@@ -593,7 +594,7 @@ class cmin:
 
             try:
                 plain, suffixed = get_smiles_columns(read_csv_header(csv_input))
-                frame = pd.read_csv(csv_input)
+                frame = standardize_code_name(pd.read_csv(csv_input))
                 if "code_name" not in frame.columns or not (plain or suffixed):
                     raise ValueError("The CSV must contain code_name and SMILES (or SMILES_<name>) columns.")
                 if frame.empty or frame["code_name"].isna().any():

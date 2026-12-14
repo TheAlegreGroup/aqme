@@ -26,6 +26,7 @@ from aqme.utils import (
     periodic_table,
     get_smiles_columns,
     read_csv_header,
+    standardize_code_name,
 )
 from aqme.csearch.crest import nci_ts_mol
 from aqme.atom_indices import integer_index, refresh_atom_map_metadata
@@ -314,6 +315,21 @@ def prepare_csv_files(args, csearch_file):
         args.log.finalize()
         sys.exit(1)
     
+    # Column with the names of the molecules (code_name, Code_Name, NAME, ...)
+    try:
+        csv_smiles = standardize_code_name(csv_smiles)
+    except ValueError as exc:
+        args.log.write(f"\nx  {exc}")
+        args.log.finalize()
+        sys.exit(1)
+    if "code_name" not in csv_smiles.columns:
+        args.log.write(
+            f"\nx  File {args.input} must contain a column with the names of the molecules "
+            "called code_name (Code_Name, CODE_NAME, name, Name or NAME are also accepted)."
+        )
+        args.log.finalize()
+        sys.exit(1)
+
     # Validate code_name column
     if "code_name" in csv_smiles.columns and csv_smiles["code_name"].dropna().empty:
         args.log.write(f"File {args.input} has a 'code_name' column with no values.")
@@ -1704,6 +1720,10 @@ def smi_to_mol(
 
             # Create and process molecule
             mol = Chem.MolFromSmiles(generation_smi, params)
+            if mol is None:
+                log.write(f"\nx  Invalid SMILES string ({smi}), this molecule will be skipped.")
+                return (None, constraints_atoms, constraints_dist,
+                        constraints_angle, constraints_dihedral, complex_ts)
             Chem.SanitizeMol(mol)
             mol = Chem.AddHs(mol)
             if not _has_explicit_hydrogens(original_smi) and metadata["atom_map"]:
