@@ -338,6 +338,7 @@ def conformer_filters(self, sorted_all_cids, cenergy, outmols, force_full_filter
     """Apply fragment-aware conformer filtering.
 
     Normal systems use an energy + PMI + RMSD cascade:
+
     1. Energy window filter (explicit window, or ewin_cmin for CMIN)
     2. Pre-filter based on energy differences
     3. PMI pre-filter and RMSD duplicate check
@@ -345,16 +346,26 @@ def conformer_filters(self, sorted_all_cids, cenergy, outmols, force_full_filter
     Multi-fragment systems skip the energy-based stages and use
     PMI + RMSD only.
 
-    Args:
-        self: AQME instance with filter arguments
-        sorted_all_cids (list): List of conformer IDs sorted by energy
-        cenergy (dict/list): Conformer energies indexed by ID
-        outmols (dict/list): Conformer molecule objects indexed by ID
-        energy_window (float, optional): Module-specific energy window in kcal/mol.
-            Defaults to ewin_cmin; CSEARCH passes ewin_csearch explicitly.
-    
-    Returns:
-        list: Selected conformer IDs that pass all filters
+    Parameters
+    ----------
+    self : object
+        AQME instance with filter arguments.
+    sorted_all_cids : list
+        Conformer IDs sorted by energy.
+    cenergy : dict or list
+        Conformer energies indexed by ID.
+    outmols : dict or list
+        Conformer molecule objects indexed by ID.
+    force_full_filters : bool, optional
+        Retained for compatibility; fragment type determines the filtering stages.
+    energy_window : float, optional
+        Module-specific energy window in kcal/mol. Defaults to ``ewin_cmin``;
+        CSEARCH passes ``ewin_csearch`` explicitly.
+
+    Returns
+    -------
+    list
+        Selected conformer IDs that pass all filters.
     """
     is_multi_fragment_system = (
         bool(sorted_all_cids)

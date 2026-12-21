@@ -1,5 +1,5 @@
 Atom numbering and mapped hydrogens
-==================================
+===================================
 
 Atom-map labels identify atoms independently of their position in a SMILES,
 SDF record or coordinate block. For example, ``[Cl:7][Ir:1][Br:19]`` identifies
@@ -61,7 +61,7 @@ instead of allowing the V2000 map field to truncate the label. Other software
 used to edit/export these structures must also preserve the maps.
 
 QPREP and QCORR
---------------
+---------------
 
 QPREP preserves coordinate order but does not translate map labels inside
 ``qm_input`` or ``qm_end``. These are native QM input text: Gaussian

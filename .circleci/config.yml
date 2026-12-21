@@ -79,8 +79,11 @@ jobs:
 
           # Install the parity reference and the MACE-compatible dependency set
           # together. UMA/fairchem-core requires a separate environment.
-          pip install famex==0.6.0 mace-torch==0.3.17 e3nn==0.4.4 lmdb==3.0.0
+          # MACE/e3nn and FAMEX's AIMNet2 loader require TorchScript APIs that
+          # were removed in torch 2.16.0. Keep the last passing version pinned.
+          pip install torch==2.15.0 famex==0.6.0 mace-torch==0.3.17 e3nn==0.4.4 lmdb==3.0.0
           python -m pip check
+          python -c "import torch; assert callable(getattr(torch.jit, 'script', None)) and callable(getattr(torch.jit, 'load', None)), f'CMIN ML backends require TorchScript; found torch {torch.__version__}'; import famex; import mace.calculators"
       - save_cache:
           key: aqme-pip-v1-{{ arch }}-{{ checksum "environment/env_aqme.yaml" }}-{{ checksum "setup.py" }}
           paths:

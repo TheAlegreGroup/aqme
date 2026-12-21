@@ -7,7 +7,7 @@ Tests
    :end-before: tests-end
 
 Run without changing the checkout
---------------------------------
+---------------------------------
 
 From the repository root, use the test launcher to run tests in a disposable
 copy of AQME and its fixtures:
@@ -95,7 +95,7 @@ JUnit reports and failure diagnostics remain separate artifacts. No CircleCI
 timing-history service is required for the initial split.
 
 Check that regressions detect faults
------------------------------------
+------------------------------------
 
 CircleCI collects branch coverage in every bin and runs a short mutation smoke
 check once, before bin 2's tests. The check first verifies that selected new regressions
@@ -218,7 +218,7 @@ RDKit, optimizer, model, compiler, hardware, or BLAS versions. Validate chemistr
 and energy tolerances as well as conformer counts when changing methodology.
 
 Parallel work and measured costs
--------------------------------
+--------------------------------
 
 QDESCP uses one pool bounded by ``nprocs`` across individual conformers, including
 conformers from a single SDF. Preserved geometry records are written in input
@@ -268,7 +268,7 @@ measurements do not imply the same acceleration for geometry optimization or
 an entire AQME workflow; use the profiling wrapper with representative inputs.
 
 Reviewing protocol changes in CI
--------------------------------
+--------------------------------
 
 Check native calculation errors separately from numerical expectations. A
 changed conformer count can result from a chemistry-library update, a corrected
