@@ -10,6 +10,7 @@ section but with their corresponding commandline instructions when possible.
 
     descriptor_generation
     conformer_search
+    conformer_optimization
     qm_input_generation
     correction_qm_output
     end_to_end

@@ -4,16 +4,66 @@
 Versions
 ========
 
-Version 2.1.0 [`url <https://github.com/jvalegre/aqme/releases/tag/2.1.0>`__]
-   -  Default environment includes xTB 6.8.0 and TBLITE; removes the old xTB libgfortran=14.2.0 workaround
-   -  Adding constraints to RDKit in CSEARCH
-   -  Non covalent smiles are well treated in RDKit
-   -  Automatic recognition of haptic ligands in organometallic complexes in CSEARCH and CMIN
-   -  Adding constraints to CMIN
-   -  Geometry optimization in CMIN through FAMEX with xTB/TBLITE and machine-learning potentials
-   -  Rework of CMIN and QDESCP modules calling xTB, implemented now with tblite
-   -  Rework of the filtering of conformers in CSEARCH, nos using energy, PMI and RMSD in a faster way.
-   -  Implemented RacerTS that enables to sample conformers from 3D structures freezing some atoms
+Version 2.1.0 [`url <https://github.com/TheAlegreGroup/aqme/releases/tag/2.1.0>`__]
+   -  Updated the minimum Python version to 3.14 and the pinned dependencies, including RDKit 2026.9.3,
+      pandas 3.1.2, NumPy 2.5.5 and ASE 3.28.0. The supplied conda environment includes xTB 6.8.0
+      and TBLITE, without the old libgfortran=14.2.0 workaround.
+   -  CSEARCH uses RDKit by default. Added frozen-atom, distance, angle and dihedral constraints
+      to RDKit conformational searches, with constraint propagation through CMIN and QDESCP.
+   -  Added RDKit conformer generation for noncovalent complexes from multi-fragment SMILES,
+      with independent fragment embedding, positioning and clash handling.
+   -  Added automatic recognition of haptic ligands and metal-ligand constraints in CSEARCH and CMIN.
+   -  Integrated RacerTS to sample conformers from existing SDF/XYZ geometries while freezing
+      selected atoms.
+   -  CMIN now uses GFN2-xTB directly through TBLITE/ASE by default (``program='xtb'`` or
+      ``'tblite'``). QDESCP's default geometry optimization uses the same CMIN workflow;
+      neither workflow requires FAMEX for xTB optimization.
+   -  Added optional CMIN machine-learning backends through FAMEX 0.6.0: UMA, MACE, AIMNet2,
+      ORB and SO3LR, replacing the previous ANI backend.
+   -  CMIN accepts a SMILES string with a name, CSV files with ``code_name`` and ``SMILES`` columns,
+      and SDF/XYZ structures. SMILES inputs automatically run CSEARCH before optimization.
+      Output filenames include the selected method, for example ``ethanol_rdkit_mace.sdf``.
+   -  Added transition-state refinement (``target='ts'``) and optional vibrational analysis
+      (``freq=True``). Frequencies are calculated at the final saved geometries after filtering
+      and clustering, without optimizing the structures again.
+   -  Reworked conformer filtering with energy, principal moments of inertia (PMI) and RMSD checks;
+      multi-fragment systems use PMI/RMSD filtering. Reused RMS calculations and bounded
+      clustering searches to improve speed and avoid nonterminating threshold searches.
+   -  Improved parallel execution across conformers and molecules, avoided nested worker pools
+      and excessive numerical-library threads, and made conformer ordering and task logs deterministic.
+   -  CSEARCH and QDESCP support multiple ``SMILES_<name>`` columns in CSV inputs. QDESCP preserves
+      extra input columns and exact molecule identifiers in descriptor databases, and handles
+      duplicate conformer-generation jobs while retaining row-specific atom-map metadata.
+   -  CSV molecule-name columns accept ``code_name`` or ``name`` regardless of capitalization;
+      ambiguous inputs with several name columns are rejected. Invalid SMILES are reported clearly
+      and skipped without stopping the remaining conformer searches.
+   -  Preserved atom identities, mapped hydrogens, isotopes and large atom-map labels across
+      conformer generation, optimization, descriptor assignment and file conversions.
+      CMIN resolves constraints independently for each conformer.
+   -  Corrected charge and multiplicity handling throughout CSEARCH, CMIN, QDESCP, QPREP and QCORR,
+      including per-conformer SDF properties, individual XYZ frames and explicit user overrides.
+      TBLITE now receives both charge and multiplicity explicitly.
+   -  Improved QDESCP support for SDF/XYZ/PDB inputs, automatic SMARTS target detection,
+      and atom alignment before atomic descriptor assignment. ``geom_opt=False`` skips refinement.
+   -  QDESCP now averages only current-run conformers, validates Boltzmann energies and missing
+      descriptor values, and supports current QCORR NMR JSON files with corrected energy units.
+      Failed or empty conformer ensembles are skipped while successful molecules continue.
+   -  Removed unused legacy CMIN/QDESCP options. QDESCP explicitly rejects unsupported solvent settings.
+   -  QPREP selects conformers by energy rather than SDF record order, reads final ORCA geometries
+      and electronic states, preserves native ORCA constraint blocks, and avoids duplicate PAL blocks.
+      ORCA memory conversion accepts decimal values and lowercase units.
+   -  Improved QCORR transition-state classification, imaginary-frequency cutoffs, accepted-duplicate
+      selection and connectivity comparisons independent of atom row ordering. Hardened parsing
+      of incomplete QM output files and Gaussian linear-molecule rotational constants,
+      and serialization of timing metadata.
+   -  Improved preservation of input files and previous workflow outputs, absolute paths and dotted
+      filenames. Added output-name collision checks, isolated mutable options, nonzero CLI exit codes
+      for failed workflows, and runtime metadata recording seeds, versions and thread settings.
+   -  Added tabbed Python and CLI examples for optimization with MLIPs and xTB, including UMA
+      registration instructions, MACE alternatives, SMILES/CSV inputs and 3D files.
+   -  Expanded regression tests for atom identity, electronic states, constraints, failed calculations
+      and reproducibility. Tests run in disposable workspaces, with fast/integration tiers,
+      three balanced CI bins, branch coverage and mutation checks.
 
 Version 2.0.1 [`url <https://github.com/jvalegre/aqme/releases/tag/2.0.1>`__]
    -  Fixed PermissionError issue in Windows related to Chem.SDMolSupplier()
