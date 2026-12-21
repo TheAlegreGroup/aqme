@@ -9,9 +9,27 @@ and atom-centered descriptors from either SMILES strings or three-dimensional st
 In the current implementation, descriptor generation is performed through MORFEUS, which 
 acts as a unified interface to obtain electronic and steric descriptors.
 
-Electronic descriptors are extracted from xTB calculations, preferentially using the PTB 
-method when available and GFN2-xTB for descriptors not supported at the PTB level. In parallel, 
-steric descriptors are computed directly from the GFN2-xTB-optimized geometries.
+QDESCP uses ``program='xtb'`` by default. Omit ``program`` in Python calls or
+``--program`` on the command line for descriptor generation. The separate NMR
+workflow requires ``program='nmr'`` or ``--program nmr``.
+
+Electronic descriptors combine PTB and GFN2-xTB calculations through MORFEUS.
+PTB supplies properties such as orbital energies and partial charges, while
+GFN2-xTB supplies additional electronic and reactivity descriptors. With the
+default ``geom_opt=True``, geometries are first optimized with GFN2-xTB through
+FAMEX/TBLITE. Steric descriptors use the resulting geometries.
+
+``nprocs`` sets the maximum number of concurrent descriptor conformer jobs
+(8 by default). Conformers from one SDF can share this pool with conformers from
+other inputs. Each native xTB descriptor calculation uses one CPU thread.
+Geometry records are prepared in input order, and AQME prints each molecule's
+messages together in input order. ``debug=True`` runs descriptor jobs serially.
+
+If one molecule produces no usable conformers, QDESCP warns and continues with
+the remaining molecules. Rows without successful descriptor results are excluded
+from the output CSVs; the input CSV is preserved. For multiple SMILES columns,
+the combined CSV retains rows with results for every column. If no molecules
+remain, the run ends with a failure status and a warning.
 
 The overall workflow is summarized in this figure:
 
@@ -40,9 +58,9 @@ molecule), which are stored as SDF files.
 If three-dimensional structures are provided directly (e.g., XYZ or SDF files), the conformational 
 search step is skipped, and the structures are used directly for descriptor generation.
 
-**2. Geometry optimization with GFN2-xTB**
+**2. Geometry optimization within CMIN module**
 
-The resulting conformers are subsequently optimized at the GFN2-xTB level. This option can be skipped using :code:`xtb_opt=False` (or :code:`--xtb_opt False` in command line).
+The resulting conformers are subsequently optimized, by default, at the GFN2-xTB level. This option can be skipped using :code:`geom_opt=False` (or :code:`--geom_opt False` in command line).
 
 **3. Descriptor generation**
 
@@ -87,7 +105,7 @@ Descriptor Table
 
 The final descriptor set combines 21 molecular descriptors and 18 atomic descriptors, including:
 
-* xTB-based electronic descriptors *(PTB method when available, if not GFN2-xTB)*
+* xTB-based electronic descriptors from PTB and GFN2-xTB calculations
 * MORFEUS steric descriptors
 
 .. list-table::

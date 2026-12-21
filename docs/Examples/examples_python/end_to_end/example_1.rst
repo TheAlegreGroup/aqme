@@ -29,7 +29,7 @@ starting from the smiles representation of said molecule that we can see below.
 .. note::
 
    A jupyter notebook containing all the steps shown in this example can be found 
-   in the AQME repository in `Github  <https://github.com/jvalegre/aqme>`__ or in 
+   in the AQME repository in `Github  <https://github.com/TheAlegreGroup/aqme>`__ or in 
    `Figshare <https://figshare.com/articles/dataset/AQME_paper_examples/20043665>`__
 
 .. note:: 
@@ -60,13 +60,11 @@ Step 2: CSEARCH conformational sampling
 
     name = 'Strychnine'
     smi = 'C1CN2CC3=CCO[C@H]4CC(=O)N5[C@H]6[C@H]4[C@H]3C[C@H]2[C@@]61C7=CC=CC=C75'
-    program = 'rdkit'
     
     # folder where the SDF files are generated
     sdf_path = f'{os.getcwd()}/{name}_sdf-files' 
     
     csearch(destination=sdf_path,
-            program=program,
             smi=smi,
             name=name)
 

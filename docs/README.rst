@@ -8,11 +8,11 @@
 
 .. badges-start
 
-.. |CircleCI| image:: https://img.shields.io/circleci/build/github/jvalegre/aqme?label=Circle%20CI&logo=circleci
-   :target: https://app.circleci.com/pipelines/github/jvalegre/aqme
+.. |CircleCI| image:: https://img.shields.io/circleci/build/github/TheAlegreGroup/aqme?label=Circle%20CI&logo=circleci
+   :target: https://app.circleci.com/pipelines/github/TheAlegreGroup/aqme
 
-.. |Codecov| image:: https://img.shields.io/codecov/c/github/jvalegre/aqme?label=Codecov&logo=codecov
-   :target: https://codecov.io/gh/jvalegre/aqme
+.. |Codecov| image:: https://img.shields.io/codecov/c/github/TheAlegreGroup/aqme?label=Codecov&logo=codecov
+   :target: https://codecov.io/gh/TheAlegreGroup/aqme
 
 .. |Downloads| image:: https://img.shields.io/pepy/dt/aqme?label=Downloads&logo=pypi
    :target: https://www.pepy.tech/projects/aqme
@@ -92,63 +92,138 @@ Don't miss out the latest hands-on tutorials from our
 Installation
 ------------
 
-Check our `AQME installation in 2 mins <https://youtu.be/VeaBzqIZHbo>`_ video 
-for a quick installation guide. In a nutshell, AQME and its dependencies are 
-installed as follows:
+AQME and its standard dependencies can be installed together using the provided
+**YAML environment file**. Install conda first if needed, as explained in the
+"Users with no Python experience" section.
 
-**1.** Create and activate the conda environment where you want to install the program. If you are not sure of what 
-this point means, check out the "Users with no Python experience" section. This is an example for Python 3.12, but 
-it also works for newer Python versions (i.e., 3.11, 3.12, 3.13...):
+**1.** Download `env_aqme.yaml <https://github.com/TheAlegreGroup/aqme/blob/jv_branch/environment/env_aqme.yaml>`__
+using GitHub's **Download raw file** button.
 
-.. code-block:: shell 
-   
-   conda create -n aqme python=3.12
-   conda activate aqme
+**2.** Open an Anaconda Prompt (Windows) or a terminal (macOS/Linux) and navigate
+to the folder where you saved ``env_aqme.yaml``.
 
-**2.** Install AQME and OpenBabel using pip:  
-
-.. code-block:: shell 
-   
-   pip install aqme
-   conda install -y -c conda-forge openbabel=3.1.1
-
-**3.** (Just if the installation with pip of step 2 is too slow) Users might install AQME using conda and update it with pip:  
+**3.** Create the conda environment from the YAML file and activate it:
 
 .. code-block:: shell
 
-   conda install -y -c conda-forge aqme
-   pip install aqme --upgrade
+   conda env create -f env_aqme.yaml
+   conda activate aqme
+
+**4.** Check that AQME and Open Babel are installed correctly:
+
+.. code-block:: shell
+
+   python -m aqme -h
+   obabel -V
+   xtb --version
+
+.. note::
+
+   The environment file installs Python 3.14, the latest published AQME release,
+   Open Babel, xTB 6.8.0, and TBLITE with its Python bindings. Its conda
+   packages come from conda-forge, and ``nodefaults`` excludes the defaults
+   channels. This avoids mixing incompatible runtime libraries that can cause
+   Open Babel DLL errors on Windows.
+
+   For additional conda packages, keep using
+   ``conda install --override-channels -c conda-forge PACKAGE``. Create a fresh
+   environment when switching from an existing mixed-channel installation.
+
+   Conda installs the required Fortran runtime libraries automatically. The
+   ``libgfortran=14.2.0`` workaround for xTB 6.7.1 is unnecessary with xTB 6.8.0:
+   the `upstream formatting fix <https://github.com/grimme-lab/xtb/pull/1278>`__
+   is included in the `6.8.0 release <https://github.com/grimme-lab/xtb/releases/tag/v6.8.0>`__.
+   A separate Fortran compiler installation is not required for these conda packages.
+
+If you cloned the repository, run the following command from its root instead
+of downloading the file separately:
+
+.. code-block:: shell
+
+   conda env create -f environment/env_aqme.yaml
+   conda activate aqme
+
+The YAML file installs the published AQME package. To run the checked-out source
+(for example, when testing ``jv_branch``), install it after activating the environment:
+
+.. code-block:: shell
+
+   python -m pip install -e .
+
+To update to the latest published AQME release:
+
+.. code-block:: shell
+
+   conda activate aqme
+   python -m pip install --upgrade aqme
 
 Installation of extra requirements
 ++++++++++++++++++++++++++++++++++
 
-Extra requirements if xTB or CREST are used (compatible with MacOS and Linux only):  
+The YAML environment includes the xTB executable, TBLITE, and the TBLITE Python
+bindings. CMIN with ``xtb``/``tblite`` and QDESCP's default geometry
+optimization (``geom_opt=True``) use TBLITE directly through ASE, including
+constraints, optional frequencies and transition-state refinement. ASE is an
+AQME dependency; FAMEX is not required for these workflows.
+
+FAMEX is required only for CMIN's optional ML backends (``aimnet2``, ``mace``,
+``orb``, ``so3lr`` and ``uma``). Install FAMEX 0.6.0, then install the chosen backend's dependencies:
+
+.. code-block:: shell
+
+   python -m pip install famex==0.6.0
+
+FAMEX depends on the native ``libmolsymm`` package. If no wheel matches the
+Python version and operating system, pip builds it from source and needs a
+`C++20 compiler <https://github.com/rlaplaza-lab/libmolsymm>`__. As checked on
+6 December 2026, PyPI does not provide a Python 3.14 Windows wheel for
+``libmolsymm``. Before installing FAMEX on this platform, install
+`Microsoft C++ Build Tools <https://learn.microsoft.com/en-us/cpp/build/vscpp-step-0-installation>`__
+with the **Desktop development with C++** workload. Open its developer prompt,
+activate the AQME environment, and run the pip command above. On Debian/Ubuntu,
+install ``build-essential`` before source builds; on macOS, install the Xcode
+command line tools. CMake is provided by pip's isolated build dependencies.
+
+QDESCP with ``geom_opt=False`` uses the supplied geometries without optimization.
+
+CREST is an optional additional installation for workflows that require it
+(macOS and Linux):
 
 .. code-block:: shell 
 
-   conda install -y -c conda-forge xtb=6.7.1
+   conda install -y --override-channels -c conda-forge crest=2.12
 
-.. code-block:: shell 
+The removed runtime workaround applies to the old xTB optimizer. It is not a
+general compatibility guarantee for every older CREST build. Avoid forcing
+``libgfortran=14.2.0`` into the new environment, because xTB and TBLITE may require
+newer runtimes. If an old environment has an explicit runtime pin, create a fresh
+environment from the YAML file.
 
-   conda install -y -c conda-forge crest=2.12
+Optional CMIN machine-learning backends require their own dependencies.
+For example, install MACE with:
 
-.. warning::
+.. code-block:: shell
 
-  Due to an update in the libgfortran library, **xTB** and **CREST** may encounter issues during optimizations. If you plan to use them, please make sure to run the following command **after** installing them:
+   python -m pip install torch==2.15.0
+   python -m pip install mace-torch==0.3.17 e3nn==0.4.4 lmdb==3.0.0
 
-.. code-block:: shell 
+For AIMNet2, install ``torch``. Other supported backends (ORB, SO3LR, and UMA)
+report their installation requirements when selected. Use separate environments
+for MACE and UMA because their e3nn, NumPy, PyTorch and LMDB requirements
+conflict. Installing UMA's ``fairchem-core`` in a MACE environment can replace
+MACE's required ``e3nn==0.4.4`` and prevent its model from loading. Use the
+MACE command above in an environment without ``fairchem-core``; the LMDB pin
+provides a native Python 3.14 Windows wheel. After installing optional
+dependencies, check the environment with ``python -m pip check``.
 
-   conda install conda-forge::libgfortran=14.2.0
+The YAML environment selects OpenBLAS for the native numerical libraries. On
+Windows, this avoids loading MKL's OpenMP runtime alongside PyTorch's when
+using TBLITE and ML backends in one Python process. To update an existing
+environment that uses MKL, activate it and run:
 
-Extra requirements if `CMIN` is used with ANI models:  
+.. code-block:: shell
 
-.. code-block:: shell 
-
-   pip install ase
-
-.. code-block:: shell 
-
-   pip install torch torchvision torchani
+   conda install --override-channels -c conda-forge "libblas=*=*openblas" "libcblas=*=*openblas"
 
 .. installation-end 
 
@@ -175,18 +250,31 @@ you can install `Miniconda with Python 3 <https://docs.conda.io/projects/minicon
 **2.** Open an Anaconda prompt (Windows users) or a terminal (macOS and Linux).
 
 
-**3.** Create a conda environment called "aqme" with Python (:code:`conda create -n aqme python=3.12`). 
-|br|
-*This is an example for Python 3.12, but it also works for newer Python versions (i.e., 3.11, 3.12, 3.13...).*
+**3.** Download `env_aqme.yaml <https://github.com/TheAlegreGroup/aqme/blob/jv_branch/environment/env_aqme.yaml>`__
+using GitHub's **Download raw file** button, then navigate to the folder where you saved it.
 
 
-**4.** Activate the conda environment called "aqme" (:code:`conda activate aqme`).
+**4.** Create the environment, which installs AQME and its standard dependencies together:
+
+.. code-block:: shell
+
+   conda env create -f env_aqme.yaml
 
 
-**5.** Install AQME as defined in the "Installation" section (:code:`pip install aqme`).
+**5.** Activate the environment:
+
+.. code-block:: shell
+
+   conda activate aqme
 
 
-**6.** Install OpenBabel as defined in the "Installation" section (:code:`conda install -y -c conda-forge openbabel=3.1.1`).
+**6.** Check the installation:
+
+.. code-block:: shell
+
+   python -m aqme -h
+   obabel -V
+   xtb --version
 
 
 Using AQME through Jupyter Notebooks
@@ -201,7 +289,7 @@ This is the recommended option, since Jupyter Notebooks can be easily shared and
 **8.** Run the code blocks inside the Jupyter Notebook, selecting the "aqme" environment when prompted.
 
 .. note:: 
-   There are many pre-defined Jupyter Notebooks available from GitHub in the `Example_workflows folder <https://github.com/jvalegre/aqme/tree/master/Example_workflows>`__.
+   There are many pre-defined Jupyter Notebooks available from GitHub in the `Example_workflows folder <https://github.com/TheAlegreGroup/aqme/tree/master/Example_workflows>`__.
 
 
 Using AQME through the command line
@@ -228,22 +316,24 @@ Requirements
 Python and Python libraries
 +++++++++++++++++++++++++++
 
-*  Python >= 3.11
+*  Python >= 3.14
 *  pandas
 *  Numpy
 *  PyYAML
 *  progress
 *  cclib
 *  cffi
-*  (opt) torch, torchvision and torchani
+*  ASE and TBLITE (default CMIN and QDESCP refinement); FAMEX (optional CMIN ML backends)
+*  (opt) torch and the dependencies of the selected CMIN machine-learning backend
 
 Other requirements
 ++++++++++++++++++
 
 *  RDKit
 *  Openbabel
-*  xTB
-*  CREST
+*  TBLITE Python bindings and native library (default CMIN backend)
+*  xTB 6.8.0 executable (included in the YAML environment)
+*  (opt) CREST
 
 .. requirements-end
 
@@ -270,7 +360,11 @@ Requires the pytest library.
 .. code-block:: shell
 
    cd path/to/aqme/source/code
-   pytest -v
+   python scripts/run_tests.py -v
+
+Tests run in a disposable copy of the source and fixtures. The launcher prints
+the external directory containing test reports; AQME execution outputs stay
+outside the checkout.
 
 .. tests-end
 
@@ -284,6 +378,9 @@ CSEARCH
 
 Module on charge of conformational sampling starting from multiple input types
 (SMILES, csv, sdf, xyz, etc). Options:
+
+RDKit is the default when ``program`` is omitted, both in Python calls and on
+the command line. Select CREST with ``program='crest'`` or ``--program crest``.
 
 RDKit-based conformational sampling
 ...................................
@@ -299,11 +396,22 @@ complexes and constrained systems such as transition states)
 CMIN
 ++++
 
-Module used to refine conformers generated in CSEARCH through new geometry 
-optimizations. Options:  
+Module used to refine conformers through geometry optimization with TBLITE/ASE
+or optional FAMEX ML backends.
+It accepts SDF files and XYZ files, which are converted to SDF with Open Babel.
+Supported backends are:
 
-   *  xTB (GFN0-xTB, GFN1-xTB, GFN2-xTB, GFN-FF, etc.)  
-   *  ANI (ANI-1x, ANI-1ccx, ANI-2x, etc.)  
+   *  ``xtb`` (default) or ``tblite``: GFN2-xTB through TBLITE
+   *  ``aimnet2``, ``mace``, ``orb``, ``so3lr``, or ``uma``: the corresponding machine-learning potential
+
+Distance, angle, and dihedral constraints are supported. Use ``target='ts'``
+for transition-state optimization and ``freq=True`` for vibrational analysis
+of the conformers that survive filtering.
+
+TBLITE receives both the resolved molecular charge and multiplicity. Earlier
+FAMEX 0.5.0 runs did not pass the multiplicity to its TBLITE calculator. This
+correction can change geometries and energies for nonstandard spin states in
+both CMIN and QDESCP's internal refinement.
 
 QPREP
 +++++
@@ -312,7 +420,9 @@ Generator of input files for QM calculations. Options:
 
    *  Gaussian  
    *  ORCA  
-   *  pySCF (loading parameters in jupyter notebook)  
+
+The PySCF example shows a separate PySCF script that uses AQME geometry-reading
+utilities; PySCF is not a QPREP ``program`` option.
 
 
 QCORR
@@ -322,7 +432,7 @@ cclib-based analyzer of output files from multiple QM programs. This module:
 
    *  Separates normally terminated files with no errors, extra imaginary 
       frequencies, duplicates, isomerization to other systems and spin contamination  
-   *  Automatically generates new com files to "fix" the different issues 
+   *  Automatically generates new QM input files to "fix" the different issues
       of the calculations with strategies that are optimal for each type of issue 
       (Gaussian and ORCA)  
    *  Checks that all the calculations are homogeneous (i.e. using the 
@@ -332,11 +442,18 @@ cclib-based analyzer of output files from multiple QM programs. This module:
 QDESCP
 ++++++
 
-Descriptor generator from multiple input types such as SMILES, log files, xyz, etc. Descriptors generated with:  
+Descriptor generator from SMILES/CSV databases and SDF, PDB, or XYZ structures.
+The default is ``program='xtb'``; omit ``program`` in Python calls or
+``--program`` on the command line to use it.
+The descriptor workflow combines:
 
    *  RDKit descriptors (i.e. number of polar H, number of aromatic rings, etc)  
-   *  xTB (i.e. atomic charges, molecular dipole, solvation energy, etc)  
-   *  QM programs (i.e. descriptors from cclib) 
+   *  PTB and GFN2-xTB electronic descriptors through MORFEUS
+   *  MORFEUS steric descriptors
+
+Explicitly select ``program='nmr'`` (or ``--program nmr``) for the separate NMR
+workflow, which reads conformer JSON files containing
+Gaussian NMR data to obtain Boltzmann-averaged NMR shifts.
 
 .. features-modules-end
 
@@ -350,7 +467,7 @@ Using AQME in Jupyter Notebooks
 
 There are multiple ready-to-use workflows presented as jupyter notebooks in the 
 in the aqme repository in 
-`Example_Workflows  <https://github.com/jvalegre/aqme/Example_workflows>`__ 
+`Example_Workflows  <https://github.com/TheAlegreGroup/aqme/tree/master/Example_workflows>`__ 
 folder. Some examples are: 
 
   * CSEARCH_CMIN_conformer_generation folder --> CSEARCH/CMIN conformational 
@@ -359,7 +476,7 @@ folder. Some examples are:
     generation of JSON files with all the information and creation of new QM input 
     files  
   * QPREP_generating_input_files --> QPREP preparation of input files for 
-    Gaussian, ORCA and PySCF from LOG/OUT, SDF and JSON files
+    Gaussian and ORCA from LOG/OUT, SDF and JSON files
 
 .. note::
    
@@ -372,17 +489,20 @@ Using AQME through the command line
 CSEARCH examples
 ................
 
-Conformer generation with one SMILES and name using RDKit or CREST (use rdkit or crest in --program): 
+Conformer generation with one SMILES and name using RDKit (the default):
 
 .. code-block:: shell
 
-   python -m aqme --csearch --program rdkit --smi "CCC" --name proprane
+   python -m aqme --csearch --smi "CCC" --name propane
+
+To use CREST instead, add ``--program crest``. Explicitly selecting
+``--program rdkit`` is also supported.
 
 Conformer generation with multiple SMILES and names (i.e. from a database in CSV format):
 
 .. code-block:: shell
 
-   python -m aqme --csearch --program rdkit --input FILENAME.csv
+   python -m aqme --csearch --input FILENAME.csv
 
 .. note:: 
    
@@ -393,11 +513,15 @@ Conformer generation with multiple SMILES and names (i.e. from a database in CSV
 CMIN examples
 ................
 
-Geometry optimization with xTB or ANI (use xtb or ani in --program; use sdf, xyz, com/gjf or pdb in --files):
+Geometry optimization with GFN2-xTB through TBLITE (``--program xtb`` or
+``--program tblite``), using SDF or XYZ input files:
 
 .. code-block:: shell
 
    python -m aqme --cmin --program xtb --files "*.sdf"
+
+Other supported CMIN backends are ``aimnet2``, ``mace``, ``orb``, ``so3lr``, and
+``uma``. Install their dependencies before selecting them.
 
 QPREP examples
 ..............
@@ -486,11 +610,14 @@ Reference
 If you use any of the AQME modules, please include this citation:  
   * Alegre-Requena, J. V.; Sowndarya, S.; Pérez-Soto, R.; Alturaifi, T.; Paton, R. AQME: Automated Quantum Mechanical Environments for Researchers and Educators. *Wiley Interdiscip. Rev. Comput. Mol. Sci.* **2023**, *13*, e1663. (DOI: 10.1002/wcms.1663)  
   
+If you use QDESCP for descriptor generation, please cite:  
+  * Dalmau, D; Jacot-Descombes, L.; Kalikadien, A.; Manzanilla, B.; Pidko, E. A.; Jorner, K.; Sigman, M. S.; Alegre-Requena, J. V. Cost-Effective Quantum-Mechanical Workflows for Molecular Machine Learning. *ACS Catal.* **2026**, *16*, 12565-12574. (DOI: 10.1021/acscatal.6c02583)  
+  
 Additionally, please include the corresponding references for the following programs:  
   * If you used CSEARCH with RDKit methods: `RDKit <https://www.rdkit.org/>`__ 
   * If you used CSEARCH with CREST methods: `CREST <https://crest-lab.github.io/crest-docs/>`__ 
-  * If you used CMIN with xTB: `xTB <https://xtb-docs.readthedocs.io/en/latest/contents.html>`__ 
-  * If you used CMIN with ANI: `ANI <https://github.com/isayev/ASE_ANI>`__ 
+  * If you used CMIN with an ML backend: `FAMEX <https://github.com/rlaplaza-lab/famex>`__ and the selected backend/model
+  * If you used CMIN with ``xtb`` or ``tblite``: `xTB <https://xtb-docs.readthedocs.io/en/latest/contents.html>`__ and `TBLITE <https://tblite.readthedocs.io/>`__
   * If you used QCORR: `cclib <https://cclib.github.io/>`__ 
   * If you used QDESCP with xTB: `xTB <https://xtb-docs.readthedocs.io/en/latest/contents.html>`__ 
 

@@ -24,7 +24,7 @@ that has the following contents:
 .. note::
 
    A jupyter notebook containing all the steps shown in this example can be found 
-   in the AQME repository in `Github  <https://github.com/jvalegre/aqme>`__ or in 
+   in the AQME repository in `Github  <https://github.com/TheAlegreGroup/aqme>`__ or in 
    `Figshare <https://figshare.com/articles/dataset/AQME_paper_examples/20043665>`__
 
 
@@ -39,6 +39,7 @@ Step 1: Import AQME and other python modules, and the required CSV
 .. code:: python
 
    import glob
+   import pandas as pd
    from aqme.csearch import csearch
    from aqme.qdescp import qdescp
    
@@ -49,18 +50,18 @@ Step 2: Run CSEARCH (RDKit) on the CSV
 
 .. code:: python
 
-   csearch(program='rdkit',
-           input=file,
+   csearch(input=file,
            ewin_csearch=1)
 
 Step 3 : Run xTB calculations using QDESCP
 ------------------------------------------
 
+QDESCP uses ``xtb`` by default, so ``program='xtb'`` is optional.
+
 .. code:: python
 
    sdf_rdkit_files = glob.glob(f'CSEARCH/*.sdf')
-   qdescp(files=sdf_rdkit_files,
-          program='xtb')
+   qdescp(files=sdf_rdkit_files)
 
 
 Step 4 : Create the CSV file with descriptors for the GNN model

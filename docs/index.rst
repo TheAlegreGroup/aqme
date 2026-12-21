@@ -6,7 +6,7 @@
    :start-after: badges-start
    :end-before: badges-end
 
-.. _github: https://github.com/jvalegre/aqme
+.. _github: https://github.com/TheAlegreGroup/aqme
 
 .. include:: README.rst
    :start-after: checkboxes-start
@@ -74,6 +74,8 @@ Please report any bugs or missing details at the mailing list or open an issue a
    Quickstart/requirements
    Quickstart/basic
    Quickstart/defaults
+   Quickstart/atom_numbering
+   Quickstart/charge_mult
    Misc/tests
    Misc/features
 
