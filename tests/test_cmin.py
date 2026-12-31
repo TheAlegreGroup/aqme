@@ -245,6 +245,7 @@ def test_cmin_tblite_installation_guidance(monkeypatch, platform, command, error
 @pytest.mark.parametrize("program", ["xtb", "tblite"])
 @pytest.mark.parametrize("nprocs", [1, 4])
 @pytest.mark.parametrize("failure_stage", ["init", "run"])
+@pytest.mark.fast
 @pytest.mark.parametrize("error_kind", ["import", "runtime", "value", "chained"])
 def test_cmin_lazy_tblite_dependency_error_stops_batch(
     tmp_path, monkeypatch, capsys, program, nprocs, failure_stage, error_kind

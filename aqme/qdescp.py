@@ -17,7 +17,9 @@ General
       in the results). Also, nprocs used in CSEARCH
    qdescp_atoms : list of str, default=[]
       Type of atom or group to calculate atomic properties. This option admits atoms 
-      (i.e., qdescp_atoms=['P']) and SMART patterns (i.e., qdescp_atoms=['C=O']) 
+      (i.e., qdescp_atoms=['P']) and SMART patterns (i.e., qdescp_atoms=['C=O']).
+      Numbers select atom-map labels when present, or one-based atom positions
+      for XYZ and entirely unmapped SDF inputs. SMILES inputs require atom-map labels.
    robert : bool, default=True
       Creates a database ready to use in an AQME-ROBERT machine learning workflow,
       combining the input CSV with SMILES/code_name and the calculated xTB/MORFEUS descriptors
@@ -145,7 +147,9 @@ from aqme.qdescp_utils import (
     apply_atom_map_to_mol,
 )
 from aqme.cmin import cmin as CMIN, cmin_output_name
-from aqme.charge import resolve_charge_mult, store_charge_mult, write_xyz_with_state, annotate_xyz_state
+from aqme.charge import (
+    resolve_charge_mult, store_charge_mult, write_xyz_with_state, annotate_xyz_state, xyz_frame_states,
+)
 from aqme.atom_indices import (
     align_conformer_atoms, refresh_atom_map_metadata, validate_geometry_order, write_mapped_sdf,
 )
@@ -496,6 +500,7 @@ class qdescp:
 
         # check whether the user have chosen the "input" or "files" option (QDESCP will use "files" from this point on)
         qdescp_files = self.initial_xtb_check()
+        from_csv = len(qdescp_files) == 1 and Path(qdescp_files[0]).suffix.lower() == '.csv'
 
         self.args.log.write(f"\nStarting QDESCP-{self.args.program} with {len(qdescp_files)} job(s)\n")
 
@@ -518,6 +523,8 @@ class qdescp:
         # Normalize PDB structures before both CMIN and the descriptor workers.
         # Keep the converted connectivity available until the entire run ends.
         with tempfile.TemporaryDirectory(prefix="aqme-qdescp-inputs-") as temp_dir:
+            if not from_csv:
+                qdescp_files = self._prepare_atom_numbers(qdescp_files, temp_dir, smarts_targets)
             qdescp_files = self._prepare_pdb_inputs(qdescp_files, temp_dir)
             if self.args.geom_opt:
                 qdescp_files = self._run_qdescp_cmin(qdescp_files, destination)
@@ -535,6 +542,101 @@ class qdescp:
 
             self.qdescp_descriptor_workflow(qdescp_files, destination, boltz_dir, smarts_targets)
 
+
+    def _prepare_atom_numbers(self, files, temp_dir, targets):
+        """Give XYZ/unmapped SDF inputs one-based identities on private copies.
+
+        Do this before optimization/alignment so atom selections survive record
+        sorting. CSV-generated ensembles must still use explicit SMILES maps.
+        Existing or partial maps always take precedence over coordinate rows.
+        """
+        numbers = extract_numeric_mapping(targets)
+        if not numbers:
+            return files
+        prepared = []
+        for index, file in enumerate(files):
+            suffix = Path(file).suffix.lower()
+            if suffix not in ('.sdf', '.xyz'):
+                prepared.append(file)
+                continue
+            sdf_file = Path(temp_dir) / 'numbered-sdf' / str(index) / Path(file).with_suffix('.sdf').name
+            if suffix == '.xyz':
+                mols = self._load_xyz_for_atom_numbers(file, sdf_file)
+            else:
+                try:
+                    mols = load_sdf(file)
+                except (OSError, ValueError, RuntimeError):
+                    # The regular input filter reports and skips unusable files.
+                    prepared.append(file)
+                    continue
+            if not mols or any(mol is None or mol.GetNumAtoms() == 0 for mol in mols):
+                prepared.append(file)
+                continue
+            for mol in mols:
+                apply_atom_map_to_mol(
+                    mol, mol.GetProp('AQME_ATOM_MAP') if mol.HasProp('AQME_ATOM_MAP') else None,
+                    mol.GetProp('SMILES_INPUT') if mol.HasProp('SMILES_INPUT') else None,
+                )
+            if any(atom.GetAtomMapNum() for mol in mols for atom in mol.GetAtoms()):
+                prepared.append(file)
+                continue
+            if any(getattr(self.args, f'constraints_{kind}', [])
+                   for kind in ('atoms', 'dist', 'angle', 'dihedral')) or self.args.aromatic_int:
+                self._error_exit('QDESCP constraints require explicit atom-map labels in the input structure.')
+            for record, mol in enumerate(mols, start=1):
+                if min(numbers) < 1 or max(numbers) > mol.GetNumAtoms():
+                    self._error_exit(
+                        f'Atom numbers {sorted(numbers)} are outside the one-based atom range '
+                        f'1..{mol.GetNumAtoms()} in {Path(file).name}, record {record}.'
+                    )
+                for atom in mol.GetAtoms():
+                    atom.SetAtomMapNum(atom.GetIdx() + 1)
+                # Reading a fully mapped SDF can make equivalent H atoms look
+                # stereochemically distinct. Retain the graph/stereo perceived
+                # before numbering for conformer alignment.
+                mol.SetProp('AQME_NUMBERED_SMILES', Chem.MolToSmiles(mol))
+            sdf_file.parent.mkdir(parents=True, exist_ok=True)
+            with Chem.SDWriter(str(sdf_file)) as writer:
+                for mol in mols:
+                    write_mapped_sdf(writer, mol)
+            self.args.log.write(f'\no  Using one-based {suffix[1:].upper()} atom numbers for {Path(file).name}.')
+            prepared.append(str(sdf_file))
+        return prepared
+
+    def _load_xyz_for_atom_numbers(self, file, sdf_file):
+        """Perceive connectivity while checking every frame's original row order."""
+        sdf_file.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            states = xyz_frame_states(file)
+            subprocess.run(
+                ['obabel', '-ixyz', str(file), '-osdf', f'-O{sdf_file}'],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
+            )
+            mols = load_sdf(sdf_file)
+            if not mols or len(mols) != len(states):
+                raise ValueError('XYZ conversion changed the number of frames')
+            with open(file, encoding='utf-8') as geometry:
+                for record, (mol, (charge, mult)) in enumerate(zip(mols, states), start=1):
+                    if mol is None:
+                        raise ValueError(f'Invalid converted XYZ frame {record}')
+                    header = next(line for line in geometry if line.strip())
+                    block = [header, next(geometry)]
+                    block.extend(next(geometry) for _ in range(int(header.strip())))
+                    original = Chem.MolFromXYZBlock(''.join(block))
+                    if original is None:
+                        raise ValueError(f'Invalid XYZ geometry in frame {record}')
+                    positions = original.GetConformer().GetPositions()
+                    validate_geometry_order(mol, [atom.GetSymbol() for atom in original.GetAtoms()], positions)
+                    # SDF conversion rounds coordinates to four decimal places.
+                    # Checking positions also detects swaps of same-element atoms.
+                    if not np.allclose(mol.GetConformer().GetPositions(), positions, rtol=0, atol=5.1e-5):
+                        raise ValueError(f'XYZ conversion changed atom order or coordinates in frame {record}')
+                    store_charge_mult(mol, *resolve_charge_mult(
+                        self.args.charge, self.args.mult, file_charge=charge, file_mult=mult,
+                    ))
+            return mols
+        except (OSError, ValueError, RuntimeError, StopIteration, subprocess.CalledProcessError) as exc:
+            self._error_exit(f'Could not convert numbered XYZ input {file} to SDF: {exc}')
 
     def _prepare_pdb_inputs(self, files, temp_dir):
         """Convert PDB inputs to private SDF files, preserving source files."""
