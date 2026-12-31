@@ -36,7 +36,7 @@ def test_numbers_select_sdf_positions_or_existing_maps(tmp_path, smiles):
     obj = runner()
     source = source_file(tmp_path, smiles)
     original = source.read_bytes()
-    files = obj._prepare_sdf_atom_numbers([str(source)], tmp_path / 'private', ['1', '2'])
+    files = obj._prepare_atom_numbers([str(source)], tmp_path / 'private', ['1', '2'])
     assert validate_atom_mapping_consistency(files, {1, 2}, extract_smiles_from_file, obj.args.log)
     mol, = load_sdf(files[0])
     values = list(range(100, 100 + mol.GetNumAtoms()))
@@ -58,7 +58,7 @@ def test_numbers_select_sdf_positions_or_existing_maps(tmp_path, smiles):
 def test_partial_maps_never_fall_back_to_sdf_positions(tmp_path):
     obj = runner()
     source = source_file(tmp_path, '[CH3:1]O')
-    files = obj._prepare_sdf_atom_numbers([str(source)], tmp_path / 'private', ['1', '2'])
+    files = obj._prepare_atom_numbers([str(source)], tmp_path / 'private', ['1', '2'])
     assert files == [str(source)]
     assert not validate_atom_mapping_consistency(files, {1, 2}, extract_smiles_from_file, obj.args.log)
 
@@ -68,7 +68,7 @@ def test_out_of_range_sdf_numbers_fail_before_optimization(tmp_path, number):
     obj = runner()
     source = source_file(tmp_path, 'CO')
     with pytest.raises(SystemExit):
-        obj._prepare_sdf_atom_numbers([str(source)], tmp_path / 'private', [number])
+        obj._prepare_atom_numbers([str(source)], tmp_path / 'private', [number])
 
 
 def test_unlabeled_csv_smiles_still_require_explicit_maps(tmp_path, monkeypatch, capsys):

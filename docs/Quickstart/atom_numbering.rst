@@ -20,11 +20,15 @@ User-facing conventions
   unmapped SDF, they use zero-based coordinate rows. Partially mapped SDFs do
   not fall back to positional indices for labels that are missing.
 * QDESCP ``qdescp_atoms=['1', '2']`` selects atom-map labels when the SDF has
-  maps. For an entirely unmapped SDF input, numbers select one-based atom
+  maps. For XYZ or entirely unmapped SDF inputs, numbers select one-based atom
   positions from the input records; AQME preserves these identities on private
   copies through optimization and descriptor averaging. Partially mapped SDFs
   require the requested labels and never fall back to positions. CSV/SMILES
   inputs require explicit atom maps for numeric selections.
+  For example, ``qdescp_atoms=[1, 2]`` selects the first two coordinate rows
+  of an XYZ, including explicit H atoms in the count. Multi-frame XYZs must
+  retain the same atom ordering in every frame. Numeric selections work with
+  both ``geom_opt=True`` and ``geom_opt=False``; original files are unchanged.
   ``qdescp_atoms=['Ir']`` or a SMARTS
   pattern selects the matched atoms; multiple occurrences of a pattern are
   reported and omitted rather than choosing an arbitrary occurrence.

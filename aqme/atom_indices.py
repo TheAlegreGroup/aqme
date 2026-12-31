@@ -112,15 +112,17 @@ def copy_atom_identity(source, target):
 
 
 def _conformer_alignment_query(reference):
-    """Use input-declared stereo rather than stereo inferred from one conformer.
+    """Use source stereo rather than stereo introduced by synthetic atom maps.
 
     SDF readers assign R/S tags from 3D coordinates even when the input SMILES
     left a center unspecified. Such conformers may realize either enantiomer.
+    QDESCP also records the graph before positional numbering so equivalent
+    hydrogens do not become artificial stereocenters when the SDF is re-read.
     Retain strict SDF stereochemistry when no matching input graph is available.
     """
     query = Chem.Mol(reference)
     original_smiles = next((reference.GetProp(key) for key in
-                            ("SMILES_INPUT", "_AQME_ORIGINAL_SMILES")
+                            ("AQME_NUMBERED_SMILES", "SMILES_INPUT", "_AQME_ORIGINAL_SMILES")
                             if reference.HasProp(key) and reference.GetProp(key)), None)
     if original_smiles is None:
         return query
@@ -136,14 +138,20 @@ def _conformer_alignment_query(reference):
     reference_maps, original_maps = atom_map_to_index(reference), atom_map_to_index(original)
     if set(reference_maps) != set(original_maps):
         return query
-    for structure in (query, original):
-        for atom in structure.GetAtoms():
-            atom.SetAtomMapNum(0)
+    fully_mapped = len(reference_maps) == reference.GetNumAtoms()
+    if not fully_mapped:
+        for structure in (query, original):
+            for atom in structure.GetAtoms():
+                atom.SetAtomMapNum(0)
     parameters = Chem.SubstructMatchParameters()
     parameters.useChirality = False
     # This overload otherwise searches for up to 1000 matches, enumerating
     # symmetry-equivalent hydrogens even though we only use the first match.
     parameters.maxMatches = 1
+    if fully_mapped:
+        # Constrain each atom while searching, before equivalent-H matches
+        # multiply. Checking maps only at the end can be exponentially slow.
+        parameters.atomProperties = ['molAtomMapNumber']
     parameters.setExtraFinalCheck(
         lambda target, match: all(match[index] == reference_maps[label]
                                  for label, index in original_maps.items())
@@ -171,12 +179,16 @@ def align_conformer_atoms(reference, mol):
         raise ValueError("Conformer atom counts/map labels differ from the reference molecule")
     query = _conformer_alignment_query(reference)
     target = Chem.Mol(mol)
-    for structure in (query, target):
-        for atom in structure.GetAtoms():
-            atom.SetAtomMapNum(0)
+    fully_mapped = len(reference_maps) == reference.GetNumAtoms()
+    if not fully_mapped:
+        for structure in (query, target):
+            for atom in structure.GetAtoms():
+                atom.SetAtomMapNum(0)
     parameters = Chem.SubstructMatchParameters()
     parameters.useChirality = True
     parameters.maxMatches = 1
+    if fully_mapped:
+        parameters.atomProperties = ['molAtomMapNumber']
     parameters.setExtraFinalCheck(
         lambda target_mol, match: all(match[index] == maps[label] for label, index in reference_maps.items())
         and all(atom.GetIsotope() == target_mol.GetAtomWithIdx(match[index]).GetIsotope()
