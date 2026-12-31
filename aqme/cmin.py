@@ -1204,6 +1204,10 @@ class cmin:
                 if tasks and not warmed_up:
                     initial = run_with_log_buffer(runner._optimize_with_famex, self.args.log, *tasks[0], constraints[0])
                     if isinstance(initial[2], ImportError):
+                        self.args.log.write(f"\n\n   ----- {runner.name} -----")
+                        emit_task_log(prepared, self.args.log)
+                        for message in initial[1]:
+                            self.args.log.write(message)
                         runner._abort_backend_dependency_error(initial[2])
                     warmed_up = True
                 offset = 1 if initial is not None else 0
