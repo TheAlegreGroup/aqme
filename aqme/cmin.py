@@ -376,6 +376,24 @@ class cmin:
             "\no  Number of finished jobs from CMIN", max=len(self.args.files)
         )
 
+        if len(self.args.files) > 1 and self._use_process_pool():
+            self._compute_cmin_files(bar)
+        else:
+            self._compute_cmin_files_serial(bar)
+
+        bar.finish()
+
+        elapsed = round(time.time() - start_time, 2)
+        self.args.log.write(f"\nTime CMIN: {elapsed} seconds\n")
+        self.args.log.finalize()
+
+        if self._xyz_temp_dir:
+            shutil.rmtree(self._xyz_temp_dir, ignore_errors=True)
+
+        # Return to the original directory (important for Jupyter)
+        os.chdir(self.args.initial_dir)
+
+    def _compute_cmin_files_serial(self, bar):
         for sdf_file in self.args.files:
             self.mols, self.name = self._load_sdf(sdf_file)
             self.name = add_prefix_suffix(
@@ -401,18 +419,6 @@ class cmin:
                     setattr(self.args, key, value)
 
             bar.next()
-
-        bar.finish()
-
-        elapsed = round(time.time() - start_time, 2)
-        self.args.log.write(f"\nTime CMIN: {elapsed} seconds\n")
-        self.args.log.finalize()
-
-        if self._xyz_temp_dir:
-            shutil.rmtree(self._xyz_temp_dir, ignore_errors=True)
-
-        # Return to the original directory (important for Jupyter)
-        os.chdir(self.args.initial_dir)
 
     # ------------------------------------------------------------------
     # Validation
@@ -1119,16 +1125,16 @@ class cmin:
     # Main compute loop
     # ------------------------------------------------------------------
 
-    def compute_cmin(self, sdf_file):
-        """Write optimized conformers and return whether any were saved."""
+    def _use_process_pool(self):
+        """TBLITE needs separate processes; only spawn from a safe entry point."""
+        return (
+            int(getattr(self.args, "nprocs", None) or 1) > 1
+            and self.args.program == "tblite"
+            and ("fork" in multiprocessing.get_all_start_methods() or _spawn_is_safe())
+        )
 
-        cenergy, outmols = [], []
-        nprocs = getattr(self.args, "nprocs", None)
-        if not nprocs:
-            nprocs = 1
-        else:
-            nprocs = max(1, int(nprocs))
-
+    def _prepare_cmin_tasks(self):
+        """Resolve each record's state and constraints before scheduling it."""
         # Prepare the list of tasks (skipping None values)
         tasks = []
         for i, mol in enumerate(self.mols):
@@ -1143,9 +1149,7 @@ class cmin:
             self.args.log.write(
                 f"\nx  No valid initial conformers found for {self.name}."
             )
-            self.sdwriterall.close()
-            self.sdwriter.close()
-            return False
+            return [], []
 
         for charge, mult in dict.fromkeys((task[2], task[3]) for task in tasks):
             self.args.log.write(f"\n   charge={charge}  mult={mult}  program={self.args.program}")
@@ -1155,6 +1159,102 @@ class cmin:
         # SDF records are independent graphs; resolve user labels separately
         # for each conformer before any worker starts.
         task_constraints = [self._build_famex_constraints(task[0]) for task in tasks[1:]]
+        return tasks, [constraints, *task_constraints]
+
+    def _submit_cmin_task(self, executor, task, constraints):
+        return executor.submit(
+            _run_famex_serialized_worker,
+            task[0].ToBinary(Chem.PropertyPickleOptions.AllProps | Chem.PropertyPickleOptions.CoordsAsDouble),
+            *task[1:], constraints, self.args.program, self._get_famex_target(),
+            getattr(self.args, "opt_fmax", 0.05), getattr(self.args, "opt_steps", 1000),
+        )
+
+    def _compute_cmin_files(self, bar):
+        """Share one process pool across files, including single-record SDFs."""
+        start_method = "fork" if "fork" in multiprocessing.get_all_start_methods() else "spawn"
+        groups = []
+        warmed_up = False
+        self.args.log.write(
+            f"\no  Optimizing conformers across {len(self.args.files)} SDF files "
+            f"with up to {self.args.nprocs} worker processes."
+        )
+        with concurrent.futures.ProcessPoolExecutor(
+            max_workers=int(self.args.nprocs), mp_context=multiprocessing.get_context(start_method),
+            initializer=_init_worker_env,
+        ) as executor:
+            for sdf_file in self.args.files:
+                # Each molecule owns its options and output state. Writers are
+                # opened only when collecting results, never in the workers.
+                runner = copy(self)
+                runner.args = copy(self.args)
+                for key, value in self._csearch_file_options.get(str(sdf_file), {}).items():
+                    setattr(runner.args, key, value)
+                runner.mols, runner.name = runner._load_sdf(sdf_file)
+                runner.name = add_prefix_suffix(cmin_output_name(runner.name, self._output_program), runner.args)
+                for index, mol in enumerate(runner.mols, start=1):
+                    if mol is not None:
+                        mol.SetProp("_Name", f"{runner.name} {index}")
+                prepared = run_with_log_buffer(runner._prepare_cmin_tasks, self.args.log)
+                if prepared[2] is not None:
+                    emit_task_log(prepared, self.args.log)
+                tasks, constraints = prepared[0]
+                initial = None
+                # Check lazy calculator dependencies once for the whole batch,
+                # rather than serializing the first conformer of every file.
+                if tasks and not warmed_up:
+                    initial = run_with_log_buffer(runner._optimize_with_famex, self.args.log, *tasks[0], constraints[0])
+                    if isinstance(initial[2], ImportError):
+                        runner._abort_backend_dependency_error(initial[2])
+                    warmed_up = True
+                offset = 1 if initial is not None else 0
+                pending = [runner._submit_cmin_task(executor, task, spec)
+                           for task, spec in zip(tasks[offset:], constraints[offset:])]
+                groups.append((runner, prepared, tasks, initial, pending))
+
+            # Process workers have independent output streams. Collect each
+            # molecule in input order while later molecules keep optimizing.
+            for runner, prepared, tasks, initial, pending in groups:
+                self.args.log.write(f"\n\n   ----- {runner.name} -----")
+                emit_task_log(prepared, self.args.log)
+                outmols, cenergy = [], []
+                offset = 0
+                if initial is not None:
+                    mol, energy, ok = emit_task_log(initial, self.args.log)
+                    if ok:
+                        store_charge_mult(mol, tasks[0][2], tasks[0][3])
+                        outmols.append(Chem.Mol(mol))
+                        cenergy.append(energy)
+                    offset = 1
+                for future, task in zip(pending, tasks[offset:]):
+                    self.args.log.write(f"\no  TBLITE optimisation [{runner.args.program}] ({task[1]})")
+                    try:
+                        data, energy, ok, message = future.result()
+                        self.args.log.write(message)
+                        if ok:
+                            mol = Chem.Mol(data)
+                            store_charge_mult(mol, task[2], task[3])
+                            outmols.append(mol)
+                            cenergy.append(energy)
+                    except ImportError as exc:
+                        runner._abort_backend_dependency_error(exc)
+                    except Exception as exc:
+                        self.success = False
+                        self.args.log.write(f"\nx  A parallel worker crashed: {exc}")
+                runner._setup_output_directories()
+                if runner._write_cmin_results(outmols, cenergy) is False:
+                    self.success = False
+                bar.next()
+
+    def compute_cmin(self, sdf_file):
+        """Write optimized conformers and return whether any were saved."""
+        cenergy, outmols = [], []
+        nprocs = max(1, int(getattr(self.args, "nprocs", None) or 1))
+        tasks, all_constraints = self._prepare_cmin_tasks()
+        if not tasks:
+            self.sdwriterall.close()
+            self.sdwriter.close()
+            return False
+        constraints, task_constraints = all_constraints[0], all_constraints[1:]
 
         # Some backends import dependencies only when creating or running the
         # calculator. Finish the first job before launching the rest, so those
@@ -1179,16 +1279,9 @@ class cmin:
         # never even called on platforms with fork, short-circuited by the
         # "or" below). Everything else keeps using threads.
         start_method = "fork" if "fork" in multiprocessing.get_all_start_methods() else "spawn"
-        use_processes = (
-            nprocs > 1
-            and self.args.program == "tblite"
-            and (start_method == "fork" or _spawn_is_safe())
-        )
+        use_processes = self._use_process_pool()
 
         if use_processes:
-            target = self._get_famex_target()
-            fmax = getattr(self.args, "opt_fmax", 0.05)
-            steps = getattr(self.args, "opt_steps", 1000)
             for task in tasks:
                 self.args.log.write(f"\no  TBLITE optimisation [{self.args.program}] ({task[1]})")
 
@@ -1196,12 +1289,7 @@ class cmin:
                 max_workers=nprocs, mp_context=multiprocessing.get_context(start_method),
                 initializer=_init_worker_env,
             )
-            submit = lambda task, task_constraint: executor.submit(
-                _run_famex_serialized_worker,
-                task[0].ToBinary(Chem.PropertyPickleOptions.AllProps | Chem.PropertyPickleOptions.CoordsAsDouble),
-                *task[1:],
-                task_constraint, self.args.program, target, fmax, steps
-            )
+            submit = lambda task, task_constraint: self._submit_cmin_task(executor, task, task_constraint)
         else:
             executor = concurrent.futures.ThreadPoolExecutor(max_workers=nprocs)
             submit = lambda task, task_constraint: executor.submit(
@@ -1240,6 +1328,10 @@ class cmin:
                     self.success = False
                     self.args.log.write(f"\nx  A parallel worker crashed: {exc}")
 
+        return self._write_cmin_results(outmols, cenergy)
+
+    def _write_cmin_results(self, outmols, cenergy):
+        """Filter and write one molecule after its optimization jobs finish."""
         if not cenergy:
             self.args.log.write(
                 f"\nx  No conformers were successfully optimised for {self.name}."
